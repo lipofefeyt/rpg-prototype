@@ -135,9 +135,25 @@ const BROWN = ramp(0x2c1a10, 0x6a4020, 0xb07a40, 4);
 const GOLD = ramp(0x8a5a10, 0xe0b030, 0xfff0a0, 3);
 const STEEL = ramp(0x2c3444, 0x7a8698, 0xe6edf8, 4);
 
+/** Ear in profile, drawn after the hair so it sits on top of it. */
+function earSide(c: PixelCanvas, skin: Ramp): void {
+  c.ellipse(13.2, 11.2, 1.25, 1.6, skin, { bias: -0.4 });
+}
+
+/** Profile hair: covers the back of the skull and leaves the face (x < 12) clear. */
+function backHairSide(c: PixelCanvas, hair: Ramp, length = 4.4): void {
+  c.ellipse(15.4, 9.4 + length * 0.3, 3, length, hair, { texture: 0.2, seed: 80 });
+}
+
+/** Hair on the back of the head, down to the nape (hats go on top of it). */
+function backHair(c: PixelCanvas, hair: Ramp): void {
+  c.ellipse(12, 10.2, 6.8, 5.4, hair, { texture: 0.2, seed: 81 });
+}
+
 /** The player: a red-capped trainer in a blue jacket with a small yellow pack. */
 const CAP = ramp(0x601010, 0xc82828, 0xff7a6a, 4);
 const HAIR_DARK = ramp(0x0a0608, 0x2a1c18, 0x5a4034, 3);
+const PACK = ramp(0x8a6a10, 0xe0b830, 0xfff0a0, 4);
 const BILL = ramp(0x4a0c0c, 0x962020, 0xd45a4a, 3);
 export const PLAYER: Look = {
   skin: SKIN,
@@ -150,90 +166,121 @@ export const PLAYER: Look = {
       c.ellipse(12, 5.8, 7, 4.4, CAP);
       c.ellipse(12, 7.8, 6, 1.3, BILL, { edge: false });
     } else if (d === 1) {
-      c.ellipse(12, 7.2, 7, 5.6, CAP);
-      c.ellipse(12, 12, 5.2, 1.8, HAIR_DARK);
+      backHair(c, HAIR_DARK);
+      c.ellipse(12, 6, 7, 4.5, CAP);
     } else {
-      c.ellipse(13.2, 6.8, 6.6, 4.4, CAP);
-      c.poly([[9.6, 7.2], [3.4, 8.6], [9.6, 9.4]], BILL, { puff: 0.9 });
-      c.ellipse(15.6, 11.4, 2.2, 2.6, HAIR_DARK);
+      backHairSide(c, HAIR_DARK);
+      earSide(c, SKIN);
+      c.ellipse(12.3, 5.7, 6.9, 4.1, CAP);
+      c.poly([[9.4, 6.6], [4.6, 7], [1.6, 8.6], [9.4, 9]], BILL, { puff: 0.7 });
     }
   },
   front: (c, d) => {
     if (d === 0) c.rect(9.2, 14.6, 5.6, 1.1, 0xe8e8f0);
-    if (d === 1) c.ellipse(12, 19.2, 4.6, 4.6, ramp(0x8a6a10, 0xe0b830, 0xfff0a0, 4), { texture: 0.15, seed: 20 });
-    if (d === 2) c.ellipse(15.2, 19.2, 2.6, 4.4, ramp(0x8a6a10, 0xe0b830, 0xfff0a0, 4), { texture: 0.15, seed: 21 });
+    if (d === 1) {
+      c.poly([[8.4, 15.6], [15.6, 15.6], [16.6, 17], [16.6, 23.4], [15.6, 24.4], [8.4, 24.4], [7.4, 23.4], [7.4, 17]], PACK, { texture: 0.15, seed: 20, puff: 0.6 });
+      c.poly([[7.8, 15.8], [16.2, 15.8], [16.2, 18.8], [12, 20.2], [7.8, 18.8]], PACK, { puff: 0.4, flat: 0.3 });
+      c.rect(11.4, 19.2, 1.2, 1.6, 0x7a5a10);
+    }
+    if (d === 2) c.poly([[15.4, 15.8], [18.4, 16.2], [19.4, 18], [19.2, 23], [15.4, 23.8]], PACK, { texture: 0.15, seed: 21, puff: 0.6 });
   },
 };
 
 /** Elder: silver-haired sage in a lavender robe with a long beard and a staff. */
 const WHITE = ramp(0x8a8a9a, 0xd8d8e4, 0xffffff, 4);
+const ORB = ramp(0x2a7a8a, 0x5ad0e0, 0xe8ffff, 3);
+const ELDER_ROBE = ramp(0x3a2a6a, 0x7a5ab8, 0xc0a8f0);
 export const ELDER: Look = {
   skin: SKIN,
-  top: ramp(0x3a2a6a, 0x7a5ab8, 0xc0a8f0),
+  top: ELDER_ROBE,
   pants: ramp(0x3a2a6a, 0x7a5ab8, 0xc0a8f0, 4),
   shoes: BROWN,
-  robe: ramp(0x3a2a6a, 0x7a5ab8, 0xc0a8f0),
-  behind: (c, d) => { if (d === 1) c.ellipse(12, 15, 7.4, 8.4, WHITE, { texture: 0.4, seed: 30 }); },
+  robe: ELDER_ROBE,
+  behind: (c, d) => {
+    if (d !== 2) return;
+    // in profile the far hand holds the staff out in front
+    c.capsule(3, 9, 0.8, 3, 31, 0.8, BROWN, { edge: false });
+    c.ellipse(3, 7.6, 1.8, 1.8, ORB, { edge: false });
+    c.capsule(9, 17.6, 2, 5, 20.4, 1.8, ELDER_ROBE);
+    c.ellipse(3.6, 20.9, 1.6, 1.5, SKIN);
+  },
   hair: (c, d) => {
     if (d === 0) {
       c.ellipse(12, 6.4, 7.2, 4.6, WHITE, { texture: 0.3, seed: 31 });
       c.ellipse(6.2, 11.4, 1.8, 4, WHITE); c.ellipse(17.8, 11.4, 1.8, 4, WHITE);
       c.poly([[8.2, 12.4], [15.8, 12.4], [14, 21], [12, 22.6], [10, 21]], WHITE, { texture: 0.3, seed: 32, puff: 0.5 });
     } else if (d === 1) {
-      c.ellipse(12, 9.4, 7.2, 6.6, WHITE, { texture: 0.3, seed: 33 });
+      c.poly([[5.6, 9], [18.4, 9], [17, 18], [14.4, 20.4], [12, 19.4], [9.6, 20.4], [7, 18]], WHITE, { texture: 0.4, seed: 30, puff: 0.5 });
+      c.ellipse(12, 8.4, 7.2, 5.8, WHITE, { texture: 0.3, seed: 33, edge: false });
     } else {
-      c.ellipse(13.6, 8.8, 6.6, 6, WHITE, { texture: 0.3, seed: 34 });
-      c.poly([[7.4, 12], [11, 12.4], [10.6, 19], [8.4, 17]], WHITE, { texture: 0.3, seed: 35, puff: 0.5 });
+      backHairSide(c, WHITE, 6);
+      c.ellipse(12.3, 5.6, 6.9, 3.9, WHITE, { texture: 0.3, seed: 34 });
+      earSide(c, SKIN);
+      c.poly([[5.8, 12.6], [11.6, 12.2], [11.2, 17.6], [8.4, 20.6], [6.2, 17.4]], WHITE, { texture: 0.3, seed: 35, puff: 0.5 });
     }
   },
   front: (c, d) => {
-    c.capsule(d === 2 ? 18 : 20, 9, 0.8, d === 2 ? 18 : 20, 31, 0.8, BROWN, { edge: false });
-    c.ellipse(d === 2 ? 18 : 20, 8, 1.8, 1.8, ramp(0x2a7a8a, 0x5ad0e0, 0xe8ffff, 3), { edge: false });
+    if (d !== 2) {
+      c.capsule(20, 9, 0.8, 20, 31, 0.8, BROWN, { edge: false });
+      c.ellipse(20, 8, 1.8, 1.8, ORB, { edge: false });
+    }
     c.rect(d === 2 ? 8 : 7, 21.4, d === 2 ? 8 : 10, 1, 0xe0b030);
   },
 };
 
 /** Guard: steel helmet and armour, blue tabard, red cape and a spear. */
 const TABARD = ramp(0x14285a, 0x2c5cb0, 0x78a8f0, 4);
+const CAPE = ramp(0x501010, 0xb02828, 0xf06a5a, 4);
 export const GUARD: Look = {
   skin: SKIN,
   top: STEEL,
   pants: ramp(0x1c222e, 0x4a5466, 0x8a96aa, 4),
   shoes: ramp(0x1a1008, 0x4a3020, 0x8a6a4a, 3),
   behind: (c, d) => {
-    c.capsule(20.5, 3, 0.8, 20.5, 31, 0.8, BROWN, { edge: false });
-    c.poly([[19, 4], [20.5, 0], [22, 4]], STEEL, { flat: 0.3, edge: false });
-    if (d === 1) c.poly([[7, 16], [17, 16], [19, 29], [5, 29]], ramp(0x501010, 0xb02828, 0xf06a5a, 4), { texture: 0.2, seed: 40, puff: 0.5 });
-    else if (d === 2) c.poly([[14, 16], [18, 17], [20, 27], [14, 26]], ramp(0x501010, 0xb02828, 0xf06a5a, 4), { puff: 0.5 });
+    const x = d === 2 ? 3 : 20.5; // in profile the far hand holds the spear out in front
+    c.capsule(x, 3, 0.8, x, 31, 0.8, BROWN, { edge: false });
+    c.poly([[x - 1.5, 4], [x, 0], [x + 1.5, 4]], STEEL, { flat: 0.3, edge: false });
+    if (d === 2) {
+      c.poly([[14, 16], [18, 17], [20, 27], [14, 26]], CAPE, { puff: 0.5 });
+      c.capsule(9, 17.6, 2, 5, 20.4, 1.8, STEEL);
+      c.ellipse(3.6, 20.9, 1.6, 1.5, SKIN);
+    }
   },
   hair: (c, d) => {
-    c.ellipse(d === 2 ? 12.6 : 12, 7.4, 7.2, 5.4, STEEL, { texture: 0.1, seed: 41 });
+    if (d === 2) {
+      c.ellipse(15.4, 10.6, 3.1, 4.6, STEEL);
+      c.ellipse(12.3, 5.6, 7, 4.1, STEEL, { texture: 0.1, seed: 41 });
+      c.ellipse(12.4, 11.8, 1.8, 3, STEEL);
+      return;
+    }
+    c.ellipse(12, 7.4, 7.2, 5.4, STEEL, { texture: 0.1, seed: 41 });
     if (d === 0) { c.rect(11.2, 7.6, 1.6, 4.6, 0x3a4252); c.ellipse(6.2, 11.2, 1.5, 2.6, STEEL); c.ellipse(17.8, 11.2, 1.5, 2.6, STEEL); }
-    else if (d === 1) c.ellipse(12, 12, 5.6, 2.6, STEEL);
-    else c.poly([[8, 8], [4.6, 11], [8, 12]], STEEL, { puff: 0.7 });
+    else c.ellipse(12, 12, 5.6, 2.6, STEEL);
   },
-  front: (c, d) => { if (d === 0) { c.poly([[9, 16], [15, 16], [14, 24], [10, 24]], TABARD, { puff: 0.4, edge: false }); c.rect(11.4, 17, 1.2, 5, 0xe0b030); } },
+  front: (c, d) => { if (d === 1) c.poly([[7.6, 15.4], [16.4, 15.4], [18.4, 27.6], [5.6, 27.6]], CAPE, { texture: 0.2, seed: 40, puff: 0.5 }); if (d === 0) { c.poly([[9, 16], [15, 16], [14, 24], [10, 24]], TABARD, { puff: 0.4, edge: false }); c.rect(11.4, 17, 1.2, 5, 0xe0b030); } },
 };
 
 /** Merchant: green tunic and brown vest, a feathered hat and a huge backpack. */
+const SACK = ramp(0x4a2c14, 0x9a6a34, 0xd8a868, 4);
+const BEDROLL = ramp(0x7a5a8a, 0xb894c8, 0xf0d8f8, 3);
 export const MERCHANT: Look = {
   skin: SKIN,
   top: ramp(0x1c4a2a, 0x3a8a4a, 0x88d090),
   pants: ramp(0x3a2a1a, 0x6a4a2a, 0xa88858, 4),
   shoes: BROWN,
   behind: (c, d) => {
-    const big = d === 1 ? 7.6 : d === 2 ? 4.6 : 0;
-    if (big) c.ellipse(d === 2 ? 15.4 : 12, d === 1 ? 19 : 18.6, big, d === 1 ? 7.4 : 6.6, ramp(0x4a2c14, 0x9a6a34, 0xd8a868, 4), { texture: 0.3, seed: 50 });
-    if (d === 1 || d === 2) c.ellipse(d === 2 ? 16 : 12, 11.4, 4, 2.2, ramp(0x7a5a8a, 0xb894c8, 0xf0d8f8, 3), { flat: 0.4 });
+    if (d !== 2) return;
+    c.ellipse(16.4, 19, 4.6, 6.2, SACK, { texture: 0.3, seed: 50 });
+    c.ellipse(18, 13.6, 2.6, 2, BEDROLL, { flat: 0.4 });
   },
   hair: (c, d) => {
     const hat = ramp(0x2c1a10, 0x6a4424, 0xb07a40, 4);
-    if (d === 2) { c.ellipse(11.6, 7.6, 8.6, 2.4, hat); c.ellipse(12.4, 5.2, 4.8, 3.6, hat); }
-    else { c.ellipse(12, 7.4, 9, 2.5, hat); c.ellipse(12, 5.2, 5, 3.8, hat); }
+    if (d === 2) { backHairSide(c, BROWN); earSide(c, SKIN); c.ellipse(11.6, 6.9, 8.6, 2, hat); c.ellipse(12.4, 4.8, 4.8, 3.4, hat); }
+    else { if (d === 1) backHair(c, BROWN); c.ellipse(12, 7.4, 9, 2.5, hat); c.ellipse(12, 5.2, 5, 3.8, hat); }
     c.poly([[14, 5], [21, 1], [18, 5]], ramp(0x701818, 0xd04040, 0xff9a8a, 3), { puff: 0.8, flat: 0.3 });
     if (d === 0) c.rect(9.4, 13.4, 5.2, 1, 0x4a2c14);
   },
-  front: (c, d) => { if (d === 0) c.poly([[8.6, 16], [15.4, 16], [14.4, 24], [9.6, 24]], ramp(0x3a2214, 0x7a4c28, 0xb88050, 4), { flat: 0.3, edge: false }); },
+  front: (c, d) => { if (d === 1) { c.ellipse(12, 20, 6.4, 6, SACK, { texture: 0.3, seed: 50 }); c.capsule(8, 14.8, 1.7, 16, 14.8, 1.7, BEDROLL, { flat: 0.4 }); } if (d === 0) c.poly([[8.6, 16], [15.4, 16], [14.4, 24], [9.6, 24]], ramp(0x3a2214, 0x7a4c28, 0xb88050, 4), { flat: 0.3, edge: false }); },
 };
 
 /** Miner: yellow hard hat with a lamp, tan overalls, a pickaxe on the shoulder. */
@@ -243,17 +290,30 @@ export const MINER: Look = {
   top: ramp(0x3a4a5a, 0x6a7e92, 0xb0c4d8),
   pants: ramp(0x5a3a18, 0xa87a3c, 0xe8c27c, 4),
   shoes: ramp(0x1a1008, 0x4a3020, 0x8a6a4a, 3),
-  behind: (c) => {
+  behind: (c, d) => {
+    if (d === 2) { // slung over the shoulder, head behind the back
+      c.capsule(11, 19.5, 0.9, 20.6, 12, 0.9, BROWN, { edge: false });
+      c.poly([[17.4, 7.6], [21.8, 10.6], [23.6, 16], [19.6, 13]], STEEL, { puff: 0.6, flat: 0.3 });
+      return;
+    }
     c.capsule(19.6, 9, 0.9, 19.6, 29, 0.9, BROWN, { edge: false });
     c.poly([[14.4, 9.5], [24, 8], [24, 11], [19.6, 11.6], [14.4, 11.6]], STEEL, { puff: 0.6, flat: 0.3 });
   },
   hair: (c, d) => {
-    c.ellipse(d === 2 ? 12.6 : 12, 6.6, 7.2, 5, HELM, { texture: 0.1, seed: 60 });
+    if (d === 2) {
+      backHairSide(c, HAIR_DARK);
+      earSide(c, SKIN_DARK);
+      c.ellipse(12.3, 5.6, 7, 4.2, HELM, { texture: 0.1, seed: 60 });
+      c.ellipse(11.2, 7.9, 8, 1.2, HELM, { bias: -0.5 });
+      c.ellipse(6, 5.4, 1.5, 1.6, ramp(0xa08000, 0xffe860, 0xffffff, 3), { edge: false, flat: 0.3 });
+      return;
+    }
+    if (d === 1) backHair(c, HAIR_DARK);
+    c.ellipse(12, 6.6, 7.2, 5, HELM, { texture: 0.1, seed: 60 });
     c.ellipse(12, 8.8, 8, 1.5, HELM, { bias: -0.5 });
     if (d === 0) c.ellipse(12, 5.6, 1.9, 1.7, ramp(0xa08000, 0xffe860, 0xffffff, 3), { edge: false, flat: 0.3 });
-    if (d === 2) c.ellipse(7.2, 6.4, 1.6, 1.5, ramp(0xa08000, 0xffe860, 0xffffff, 3), { edge: false, flat: 0.3 });
   },
-  front: (c, d) => { if (d === 0) { c.rect(8.4, 14.6, 1.2, 6, 0xa87a3c); c.rect(14.4, 14.6, 1.2, 6, 0xa87a3c); c.poly([[8.6, 19], [15.4, 19], [15.4, 25], [8.6, 25]], ramp(0x5a3a18, 0xa87a3c, 0xe8c27c, 4), { flat: 0.3, edge: false }); } },
+  front: (c, d) => { if (d === 1) { c.rect(8.4, 15.8, 1.2, 7, 0xa87a3c); c.rect(14.4, 15.8, 1.2, 7, 0xa87a3c); } if (d === 0) { c.rect(8.4, 14.6, 1.2, 6, 0xa87a3c); c.rect(14.4, 14.6, 1.2, 6, 0xa87a3c); c.poly([[8.6, 19], [15.4, 19], [15.4, 25], [8.6, 25]], ramp(0x5a3a18, 0xa87a3c, 0xe8c27c, 4), { flat: 0.3, edge: false }); } },
 };
 
 /** Villager: a light neutral outfit so the NPC's tint colours it; used for every other NPC. */
@@ -266,7 +326,7 @@ export const VILLAGER: Look = {
   hair: (c, d) => {
     if (d === 0) { c.ellipse(12, 6.2, 7, 4.6, HAIR_BROWN, { texture: 0.3, seed: 70 }); c.ellipse(6.4, 10.4, 1.6, 2.6, HAIR_BROWN); c.ellipse(17.6, 10.4, 1.6, 2.6, HAIR_BROWN); }
     else if (d === 1) c.ellipse(12, 8.6, 7, 6.2, HAIR_BROWN, { texture: 0.3, seed: 71 });
-    else c.ellipse(13.4, 8, 6.6, 5.4, HAIR_BROWN, { texture: 0.3, seed: 72 });
+    else { backHairSide(c, HAIR_BROWN); c.ellipse(12.3, 5.6, 6.9, 4, HAIR_BROWN, { texture: 0.3, seed: 72 }); earSide(c, SKIN); }
   },
   front: (c, d) => { if (d === 0) { c.rect(8.6, 21.4, 6.8, 1.2, 0x8a6a3a); } },
 };
