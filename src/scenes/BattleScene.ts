@@ -6,7 +6,9 @@ import { BOSSES, bossFlag, type BossDef } from "@/data/bosses";
 import { EQUIPMENT, canEquip, classOf, goldReward, rollGearDrop } from "@/data/equipment";
 import { makeBoss, makeBattleCreature, gainExp, SPECIES, type BattleCreature, type StatusCondition } from "@/data/creatures";
 import { MOVES, type MoveDef } from "@/data/moves";
-import { getTotalEffect } from "@/data/typeChart";
+import {
+  CONDITION_MOVES, STAGE_MOVES, applyStageEffect, calcDamage, newStages, pickEnemyMove, rollHit, type Stages,
+} from "@/systems/battleRules";
 import { ITEMS } from "@/data/items";
 import { MAX_PARTY_SIZE, blackout, setFlag, addGold, addToInventory, getParty, setParty, getInventory, setInventory } from "@/systems/playerState";
 import { autosave } from "@/systems/saveLoad";
@@ -49,8 +51,6 @@ export interface BattleInitData {
 
 type BattleState = "menu" | "move-select" | "item-select" | "party-select" | "party-select-forced";
 
-interface DamageResult { damage: number; effectiveness: number; isCrit: boolean }
-
 /** One slot in the generic 2x2 selectable button grid (moves / items / party). */
 interface GridEntry {
   label: string;
@@ -58,17 +58,6 @@ interface GridEntry {
   enabled: boolean;
   typeColor?: number;
 }
-
-// Status-condition moves this build actually wires up - the rest of the
-// "status" category (growl, tail_whip, defense_curl, teleport, splash, ...)
-// are stat-stage/utility moves with no StatusCondition equivalent, so they're
-// left as flavor-only ("used X!" with no further effect) rather than building
-// a whole separate stat-stage system for this pass.
-const STATUS_MOVE_EFFECTS: Partial<Record<string, StatusCondition>> = {
-  thunder_wave: "paralysis",
-  poison_powder: "poison",
-  hypnosis: "sleep",
-};
 
 const STATUS_APPLIED_MSG: Record<StatusCondition, (name: string) => string> = {
   paralysis: (n) => `${n} was paralyzed! It may be unable to move!`,
@@ -83,6 +72,9 @@ export class BattleScene extends Phaser.Scene {
   private wild!: BattleCreature;
   private boss?: BossDef;
   private enraged = false;
+  // Temporary stat changes; the player's side resets whenever a different fighter steps in.
+  private wildStages: Stages = newStages();
+  private pcStages: Stages = newStages();
 
   private party!: BattleCreature[];
   private activeIndex = 0;
@@ -139,6 +131,8 @@ export class BattleScene extends Phaser.Scene {
     const { wildSpeciesId, wildLevel, zoneId, bossId } = this.battleInit;
     this.boss = bossId ? BOSSES[bossId] : undefined;
     this.enraged = false;
+    this.wildStages = newStages();
+    this.pcStages = newStages();
     this.wild = this.boss ? makeBoss(this.boss) : makeBattleCreature(wildSpeciesId, wildLevel);
 
     this.party = getParty(this.game);
@@ -244,8 +238,9 @@ export class BattleScene extends Phaser.Scene {
   update() {
     const JD = Phaser.Input.Keyboard.JustDown;
     if (this.msgWaiting) { if (JD(this.zKey)) this.advanceMsg(); return; }
-    if (this.state === "menu") this.handleMenuInput();
-    else this.handleGridInput(); // move-select / item-select / party-select(-forced)
+    // Keys only count while their buttons are up, so nothing can be picked during an animation.
+    if (this.state === "menu") { if (this.btnGfx.visible) this.handleMenuInput(); }
+    else if (this.gridGfx.visible) this.handleGridInput(); // move-select / item-select / party-select(-forced)
   }
 
   // ── Touch input ───────────────────────────────────────────────────────────
@@ -465,7 +460,7 @@ export class BattleScene extends Phaser.Scene {
     this.consumeItem(id);
     this.pc.currentHp = Math.min(this.pc.maxHp, this.pc.currentHp + (item.healAmount ?? 0));
     this.refreshPcHpPanel();
-    this.showMsg(`${this.pc.name} drinks the draught and recovers!`, () => this.enterMenu());
+    this.showMsg(`${this.pc.name} drinks the draught and recovers!`, () => this.spendTurn());
   }
 
   private consumeItem(id: string) {
@@ -498,20 +493,19 @@ export class BattleScene extends Phaser.Scene {
     }
     this.hideGrid();
     this.activeIndex = i;
+    this.pcStages = newStages();
     this.pcSprite.setTexture(`creature-back-${this.pc.speciesId}`);
     playSendIn(this, this.pcSprite);
     this.refreshPcHpPanel();
-    // Switching (forced or voluntary) always ends the current action and
-    // returns to the main menu - a voluntary switch doesn't cost a free
-    // enemy attack in this build, a deliberate simplification.
-    this.showMsg(`Forward, ${this.pc.name}!`, () => this.enterMenu());
+    // Swapping by choice uses up the turn; replacing a fallen fighter doesn't.
+    this.showMsg(`Forward, ${this.pc.name}!`, () => (forced ? this.enterMenu() : this.spendTurn()));
   }
 
   // ── Turn execution ────────────────────────────────────────────────────────
 
   private executeTurn(playerMoveIdx: number) {
     const pSlot = this.pc.moves[playerMoveIdx];
-    const eSlot = this.pickEnemyMove();
+    const eSlot = pickEnemyMove(this.wild, this.pc, !!this.boss);
     pSlot.pp = Math.max(0, pSlot.pp - 1);
 
     const pPrio = MOVES[pSlot.moveId]?.priority ?? 0;
@@ -525,29 +519,23 @@ export class BattleScene extends Phaser.Scene {
         this.checkEnrage(next);
       });
 
-    const doEnemyAction = (next: () => void) =>
-      this.takeTurn(this.wild, this.pc, this.pcSprite, eSlot.moveId, () => {
-        this.refreshPcHpPanel();
-        if (this.pc.currentHp <= 0) { this.onPcFaint(); return; }
-        next();
-      });
+    const doEnemyAction = (next: () => void) => this.enemyAction(eSlot.moveId, next);
 
     if (playerFirst) doPlayerAction(() => doEnemyAction(() => this.endOfTurn()));
     else              doEnemyAction(() => doPlayerAction(() => this.endOfTurn()));
   }
 
-  /** Wild monsters pick at random; bosses usually pick their best-scoring damaging move. */
-  private pickEnemyMove() {
-    const moves = this.wild.moves;
-    if (this.boss && Math.random() < 0.65) {
-      const score = (id: string) => {
-        const m = MOVES[id];
-        if (!m || m.power === 0) return 0;
-        return m.power * getTotalEffect(m.type, this.pc.types) * (this.wild.types.includes(m.type) ? 1.5 : 1);
-      };
-      return moves.reduce((best, s) => (score(s.moveId) > score(best.moveId) ? s : best), moves[0]);
-    }
-    return moves[Math.floor(Math.random() * moves.length)];
+  private enemyAction(moveId: string, next: () => void) {
+    this.takeTurn(this.wild, this.pc, this.pcSprite, moveId, () => {
+      this.refreshPcHpPanel();
+      if (this.pc.currentHp <= 0) { this.onPcFaint(); return; }
+      next();
+    });
+  }
+
+  /** The player used the turn on something other than a move (item, swap, failed taming): the enemy still acts. */
+  private spendTurn() {
+    this.enemyAction(pickEnemyMove(this.wild, this.pc, !!this.boss).moveId, () => this.endOfTurn());
   }
 
   /** Boss phase change: once worn down it flares up and hits harder for the rest of the fight. */
@@ -606,10 +594,14 @@ export class BattleScene extends Phaser.Scene {
 
     this.showMsg(`${attacker.name} used ${move.name}!`, () => {
       if (move.category === "status") {
-        playBuff(this, atkSprite, color, () => this.resolveStatusMove(move, defender, onDone));
+        playBuff(this, atkSprite, color, () => this.resolveStatusMove(move, attacker, defender, onDone));
         return;
       }
-      const res = this.calcDamage(attacker, defender, moveId);
+      if (!rollHit(move, this.stagesOf(attacker))) {
+        this.showMsg(`${attacker.name}'s attack missed!`, onDone);
+        return;
+      }
+      const res = calcDamage(attacker, defender, moveId, this.stagesOf(attacker), this.stagesOf(defender));
       defender.currentHp = Math.max(0, defender.currentHp - res.damage);
       const style = move.category === "physical" ? "melee" : "cast";
       // The hit animation is kicked off at impact; the turn continues once both
@@ -626,13 +618,23 @@ export class BattleScene extends Phaser.Scene {
     });
   }
 
-  private resolveStatusMove(move: MoveDef, defender: BattleCreature, onDone: () => void) {
-    const cond = STATUS_MOVE_EFFECTS[move.id];
-    if (!cond) { onDone(); return; } // flavor-only move (growl, tail_whip, teleport, ...)
-    if (defender.status) { this.showMsg("But it failed!", onDone); return; }
-    if (Math.random() * 100 > move.accuracy) { this.showMsg("But it missed!", onDone); return; }
-    defender.status = cond;
-    this.showMsg(STATUS_APPLIED_MSG[cond](defender.name), onDone);
+  private stagesOf(creature: BattleCreature): Stages {
+    return creature === this.wild ? this.wildStages : this.pcStages;
+  }
+
+  private resolveStatusMove(move: MoveDef, attacker: BattleCreature, defender: BattleCreature, onDone: () => void) {
+    const cond = CONDITION_MOVES[move.id];
+    const stage = STAGE_MOVES[move.id];
+    if (!cond && !stage) { this.showMsg("But nothing happened!", onDone); return; }
+    if (cond && defender.status) { this.showMsg("But it failed!", onDone); return; }
+    if (stage?.target !== "self" && !rollHit(move, this.stagesOf(attacker))) { this.showMsg("But it missed!", onDone); return; }
+    if (cond) {
+      defender.status = cond;
+      this.showMsg(STATUS_APPLIED_MSG[cond](defender.name), onDone);
+    } else if (stage) {
+      const target = stage.target === "self" ? attacker : defender;
+      this.showSequential(applyStageEffect(target.name, this.stagesOf(target), stage), onDone);
+    }
   }
 
   private showEffMsg(eff: number, onDone: () => void) {
@@ -640,21 +642,6 @@ export class BattleScene extends Phaser.Scene {
     else if (eff >= 2)   this.showMsg("It's super effective!", onDone);
     else if (eff <= 0.5) this.showMsg("It's not very effective...", onDone);
     else                 onDone();
-  }
-
-  private calcDamage(atk: BattleCreature, def: BattleCreature, moveId: string): DamageResult {
-    const move = MOVES[moveId];
-    if (!move || move.power === 0) return { damage: 0, effectiveness: 1, isCrit: false };
-
-    const atkStat = move.category === "physical" ? atk.atk  : atk.spAtk;
-    const defStat = move.category === "physical" ? def.def  : def.spDef;
-    const base    = Math.floor(Math.floor((2 * atk.level / 5 + 2) * move.power * atkStat / defStat / 50) + 2);
-    const stab    = atk.types.includes(move.type) ? 1.5 : 1;
-    const typeEff = getTotalEffect(move.type, def.types);
-    const isCrit  = Math.random() < 0.0625;
-    const rnd     = (Math.floor(Math.random() * 16) + 85) / 100;
-    const damage  = Math.max(1, Math.floor(base * stab * typeEff * (isCrit ? 2 : 1) * rnd));
-    return { damage, effectiveness: typeEff, isCrit };
   }
 
   // ── End of turn (burn/poison ticks) ──────────────────────────────────────
@@ -779,7 +766,7 @@ export class BattleScene extends Phaser.Scene {
         if (!caught) {
           charm.destroy();
           playSendIn(this, this.wildSprite);
-          this.showMsg(`${this.wild.name} broke free of the charm!`, () => this.enterMenu());
+          this.showMsg(`${this.wild.name} broke free of the charm!`, () => this.spendTurn());
           return;
         }
         this.tweens.add({ targets: charm, y: charm.y - 18, alpha: 0, duration: 450 });
@@ -846,9 +833,9 @@ export class BattleScene extends Phaser.Scene {
       fontSize: "10px", color: "#aaccff", fontFamily: "monospace" }).setOrigin(1, 0);
     this.add.text(px + 8, py + 26, "HP", { fontSize: "9px", color: "#ffdd44", fontFamily: "monospace" });
     this.pcHpFill = this.add.graphics();
-    drawHpBar(this.pcHpFill, PC_BAR_X, PC_BAR_Y, HP_BAR_W, HP_BAR_H, 1, this.hpColor(1));
-    this.pcHpText = this.add.text(px + pw - 8, py + 34, `${this.pc.maxHp}/${this.pc.maxHp}`, {
+    this.pcHpText = this.add.text(px + pw - 8, py + 34, "", {
       fontSize: "9px", color: "#99bbdd", fontFamily: "monospace" }).setOrigin(1, 0);
+    this.updatePcHp(); // fighters can enter a battle already hurt
   }
 
   // ── Action button rendering ───────────────────────────────────────────────
