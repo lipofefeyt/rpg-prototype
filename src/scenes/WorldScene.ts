@@ -7,6 +7,7 @@ import type { BattleInitData } from "@/scenes/BattleScene";
 import { SCRIPTS } from "@/data/scripts";
 import { createGroundImages } from "@/gfx/groundArt";
 import { fitSpriteScale } from "@/gfx/spriteScale";
+import { CHAR_ANCHOR_Y } from "@/gfx/pixelart/characters";
 import { BOSSES, bossFlag } from "@/data/bosses";
 import { hasFlag } from "@/systems/playerState";
 import { getTouchState, type TouchState } from "@/systems/touchInput";
@@ -100,7 +101,7 @@ export class WorldScene extends Phaser.Scene {
       this.tileY * TILE_SIZE + TILE_SIZE / 2,
       "player",
       0,
-    ).setDepth(2).setScale(SPRITE_SCALE);
+    ).setDepth(2).setScale(SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
 
     // ── Zone (tilemap + NPCs) ────────────────────────────────────────────────
     this.setupZone(startZone);
@@ -292,14 +293,14 @@ export class WorldScene extends Phaser.Scene {
       return boss;
     }
     const spriteKey = `npc-${def.id}`;
-    const key = this.textures.exists(spriteKey) ? spriteKey : "player";
+    const key = this.textures.exists(spriteKey) ? spriteKey : "npc-villager";
     const spr = this.add.sprite(
       def.tileX * TILE_SIZE + TILE_SIZE / 2,
       def.tileY * TILE_SIZE + TILE_SIZE / 2,
       key,
       ANIM_BASE[def.facing],
-    ).setDepth(1).setScale(SPRITE_SCALE);
-    if (key === "player") spr.setTint(def.tint);
+    ).setDepth(1).setScale(SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
+    if (key === "npc-villager") spr.setTint(def.tint); // the generic villager is a light outfit that the tint colours
     // Subtle idle bob, desynced per NPC so a town doesn't move in lockstep.
     const bob = this.tweens.add({
       targets: spr, y: spr.y - 1, duration: 650, delay: Math.random() * 700,
@@ -411,7 +412,7 @@ export class WorldScene extends Phaser.Scene {
       const spr = this.activeNpcs[i];
       const mark = markerFor(this.game, def.questIds) ?? (def.inn ? "INN" : null);
       if (!spr || !mark) return;
-      const t = this.add.text(spr.x, spr.y - 14, mark, {
+      const t = this.add.text(spr.x, spr.y - 24, mark, {
         fontSize: mark === "INN" ? "8px" : "11px", fontFamily: "monospace", fontStyle: "bold",
         color: mark === "!" ? "#ffdd44" : mark === "?" ? "#66ddff" : "#ffaa77", stroke: "#000000", strokeThickness: 3,
       }).setOrigin(0.5).setDepth(4);
