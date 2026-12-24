@@ -116,14 +116,14 @@ export function drawCharacterFrame(c: PixelCanvas, look: Look, d: Dir, f: number
 /** All 12 frames of a sheet, in frame-index order (down, up, left, right x idle, A, B). */
 export function renderCharacter(look: Look, k: number): PixelCanvas[] {
   const frames: PixelCanvas[] = [];
-  for (const row of [0, 1, 2, 3] as const) {
+  for (const d of [0, 1, 2] as const) {
     for (let f = 0; f < 3; f++) {
       const c = new PixelCanvas(Math.round(CHAR_W * k), Math.round(CHAR_H * k), k);
-      drawCharacterFrame(c, look, (row === 3 ? 2 : row) as Dir, f);
-      if (row === 3) c.flipX();
+      drawCharacterFrame(c, look, d, f);
       frames.push(c);
     }
   }
+  for (const left of frames.slice(6, 9)) frames.push(left.clone().flipX()); // right = left mirrored
   return frames;
 }
 
@@ -316,9 +316,15 @@ export const MINER: Look = {
   front: (c, d) => { if (d === 1) { c.rect(8.4, 15.8, 1.2, 7, 0xa87a3c); c.rect(14.4, 15.8, 1.2, 7, 0xa87a3c); } if (d === 0) { c.rect(8.4, 14.6, 1.2, 6, 0xa87a3c); c.rect(14.4, 14.6, 1.2, 6, 0xa87a3c); c.poly([[8.6, 19], [15.4, 19], [15.4, 25], [8.6, 25]], ramp(0x5a3a18, 0xa87a3c, 0xe8c27c, 4), { flat: 0.3, edge: false }); } },
 };
 
-/** Villager: a light neutral outfit so the NPC's tint colours it; used for every other NPC. */
+/** Multiplies every tone of a ramp by a colour (dyes a light cloth). */
+function dye(r: Ramp, tint: number): Ramp {
+  const ch = (c: number, shift: number) => Math.round((((c >> shift) & 255) * ((tint >> shift) & 255)) / 255) << shift;
+  return r.map(c => ch(c, 16) | ch(c, 8) | ch(c, 0));
+}
+
+/** Villager: a light neutral outfit, dyed per NPC by villagerLook(). */
 const HAIR_BROWN = ramp(0x2c1a10, 0x6a4020, 0xa87a40, 3);
-export const VILLAGER: Look = {
+const VILLAGER: Look = {
   skin: SKIN,
   top: ramp(0x8a8470, 0xd8d0b8, 0xfffcec),
   pants: ramp(0x6a6454, 0xa8a088, 0xd8d0b8, 4),
@@ -331,7 +337,12 @@ export const VILLAGER: Look = {
   front: (c, d) => { if (d === 0) { c.rect(8.6, 21.4, 6.8, 1.2, 0x8a6a3a); } },
 };
 
+/** The look of an NPC without its own design: a villager whose clothes (not skin or hair) take the tint. */
+export function villagerLook(tint: number): Look {
+  return { ...VILLAGER, top: dye(VILLAGER.top, tint), pants: dye(VILLAGER.pants, tint) };
+}
+
 export const LOOKS: Record<string, Look> = {
-  player: PLAYER, "npc-elder": ELDER, "npc-guard": GUARD, "npc-merchant": MERCHANT, "npc-miner": MINER, "npc-villager": VILLAGER,
+  player: PLAYER, "npc-elder": ELDER, "npc-guard": GUARD, "npc-merchant": MERCHANT, "npc-miner": MINER,
 };
 void GOLD;

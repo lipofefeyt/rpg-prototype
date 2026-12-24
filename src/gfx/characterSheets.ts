@@ -1,6 +1,16 @@
 import type Phaser from "phaser";
 import { SCREEN_K } from "@/config";
-import { CHAR_W, CHAR_H, LOOKS, renderCharacter } from "@/gfx/pixelart/characters";
+import { ZONES } from "@/data/zones";
+import { CHAR_W, CHAR_H, LOOKS, renderCharacter, villagerLook, type Look } from "@/gfx/pixelart/characters";
+
+/** Every sheet to build: the designed looks, plus a dyed villager for each other (non-boss) NPC. */
+export function allLooks(): Record<string, Look> {
+  const looks: Record<string, Look> = { ...LOOKS };
+  for (const npc of Object.values(ZONES).flatMap(z => z.npcs)) {
+    if (!npc.boss) looks[`npc-${npc.id}`] ??= villagerLook(npc.tint);
+  }
+  return looks;
+}
 
 /**
  * Builds one 3x4 walk-cycle spritesheet texture per character look (keys "player", "npc-elder", ...),
@@ -10,7 +20,7 @@ import { CHAR_W, CHAR_H, LOOKS, renderCharacter } from "@/gfx/pixelart/character
  */
 export function genCharacterSheets(scene: Phaser.Scene): void {
   const fw = Math.round(CHAR_W * SCREEN_K), fh = Math.round(CHAR_H * SCREEN_K);
-  for (const [key, look] of Object.entries(LOOKS)) {
+  for (const [key, look] of Object.entries(allLooks())) {
     const frames = renderCharacter(look, SCREEN_K);
     const tex = scene.textures.createCanvas(key, fw * 3, fh * 4);
     if (!tex) throw new Error(`genCharacterSheets: could not create ${key}`);

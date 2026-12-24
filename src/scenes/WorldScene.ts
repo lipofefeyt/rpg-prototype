@@ -18,6 +18,9 @@ import {
 
 const MOVE_DURATION = 150;
 
+/** Characters are taller than a tile, so whoever stands further down the map is drawn in front (between 1 and 2). */
+const rowDepth = (tileY: number) => 1 + tileY / 1000;
+
 function pickByWeight<T extends { weight: number }>(pool: T[]): T {
   const total = pool.reduce((s, e) => s + e.weight, 0);
   let r = Math.random() * total;
@@ -101,7 +104,7 @@ export class WorldScene extends Phaser.Scene {
       this.tileY * TILE_SIZE + TILE_SIZE / 2,
       "player",
       0,
-    ).setDepth(2).setScale(SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
+    ).setDepth(rowDepth(this.tileY)).setScale(SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
 
     // ── Zone (tilemap + NPCs) ────────────────────────────────────────────────
     this.setupZone(startZone);
@@ -244,6 +247,7 @@ export class WorldScene extends Phaser.Scene {
         this.tileX * TILE_SIZE + TILE_SIZE / 2,
         this.tileY * TILE_SIZE + TILE_SIZE / 2,
       );
+      this.player.setDepth(rowDepth(this.tileY));
       this.player.play(`idle-${this.direction}`, true);
       this.cameras.main.fadeIn(200, 0, 0, 0);
       this.cameras.main.once("camerafadeincomplete", () => {
@@ -288,19 +292,16 @@ export class WorldScene extends Phaser.Scene {
         def.tileX * TILE_SIZE + TILE_SIZE / 2,
         def.tileY * TILE_SIZE + TILE_SIZE,
         bossKey,
-      ).setScale(fitSpriteScale(this, bossKey, 34)).setOrigin(0.5, 0.9).setDepth(1);
+      ).setScale(fitSpriteScale(this, bossKey, 34)).setOrigin(0.5, 0.9).setDepth(rowDepth(def.tileY));
       boss.setVisible(this.isNpcActive(def));
       return boss;
     }
-    const spriteKey = `npc-${def.id}`;
-    const key = this.textures.exists(spriteKey) ? spriteKey : "npc-villager";
     const spr = this.add.sprite(
       def.tileX * TILE_SIZE + TILE_SIZE / 2,
       def.tileY * TILE_SIZE + TILE_SIZE / 2,
-      key,
+      `npc-${def.id}`,
       ANIM_BASE[def.facing],
-    ).setDepth(1).setScale(SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
-    if (key === "npc-villager") spr.setTint(def.tint); // the generic villager is a light outfit that the tint colours
+    ).setDepth(rowDepth(def.tileY)).setScale(SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
     // Subtle idle bob, desynced per NPC so a town doesn't move in lockstep.
     const bob = this.tweens.add({
       targets: spr, y: spr.y - 1, duration: 650, delay: Math.random() * 700,
@@ -323,8 +324,8 @@ export class WorldScene extends Phaser.Scene {
   private isWalkable(tx: number, ty: number): boolean {
     const tile = this.groundLayer.getTileAt(tx, ty);
     if (!tile) return false;
-    // Undefeated bosses are solid (regular NPCs are not).
-    if (this.currentZone.npcs.some(n => n.boss && this.isNpcActive(n) && n.tileX === tx && n.tileY === ty)) return false;
+    // NPCs are solid; a boss stops blocking once defeated.
+    if (this.currentZone.npcs.some(n => this.isNpcActive(n) && n.tileX === tx && n.tileY === ty)) return false;
     return tile.index === TILE_GRASS || tile.index === TILE_PATH
         || tile.index === TILE_TALLGRASS || tile.index === TILE_CAVE_FLOOR;
   }
@@ -342,6 +343,7 @@ export class WorldScene extends Phaser.Scene {
     this.tileX = nx;
     this.tileY = ny;
     this.isMoving = true;
+    this.player.setDepth(rowDepth(this.tileY));
     this.player.play(`walk-${dir}`, true);
 
     this.tweens.add({

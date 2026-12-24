@@ -18,6 +18,7 @@ export interface NpcDef {
   tileY: number;
   facing: Direction;
   scriptId: string;
+  /** Clothing colour, for NPCs without their own look (gfx/pixelart/characters.ts). */
   tint: number;
   /** Which shop opens after the dialogue ("village" | "outpost"; see equipment.ts). */
   shop?: string;

@@ -61,6 +61,9 @@ function hash2(x: number, y: number, s: number): number {
   return ((h >>> 0) % 1000) / 1000;
 }
 
+/** Half-open pixel rectangle: x0 <= x < x1, y0 <= y < y1. */
+interface Box { x0: number; y0: number; x1: number; y1: number }
+
 export class PixelCanvas {
   readonly w: number;
   readonly h: number;
@@ -127,15 +130,23 @@ export class PixelCanvas {
     return this;
   }
 
+  /** Canvas-clipped pixel box around a shape, so small shapes don't scan the whole canvas. */
+  private box(x0: number, y0: number, x1: number, y1: number): Box {
+    return {
+      x0: clamp(Math.floor(x0) - 1, 0, this.w), y0: clamp(Math.floor(y0) - 1, 0, this.h),
+      x1: clamp(Math.ceil(x1) + 1, 0, this.w), y1: clamp(Math.ceil(y1) + 1, 0, this.h),
+    };
+  }
+
   /**
    * Paints a pre-built coverage mask using a normal function. The core of every shape.
    * `normal(x, y)` returns (nx, ny, nz) of the surface at that pixel centre.
    */
-  private paint(inside: Uint8Array, normal: (x: number, y: number) => [number, number, number], rampColors: Ramp, o: ShapeOpts): void {
+  private paint(b: Box, inside: Uint8Array, normal: (x: number, y: number) => [number, number, number], rampColors: Ramp, o: ShapeOpts): void {
     const id = this.nextLayer++;
     const n = rampColors.length;
     const painted: number[] = [];
-    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) {
+    for (let y = b.y0; y < b.y1; y++) for (let x = b.x0; x < b.x1; x++) {
       if (!inside[y * this.w + x]) continue;
       const [nx, ny, nz] = normal(x, y);
       const lam = nx * L.x + ny * L.y + nz * L.z;           // -1..1
@@ -168,11 +179,12 @@ export class PixelCanvas {
   ellipse(cx: number, cy: number, rx: number, ry: number, r: Ramp, o: ShapeOpts = {}): this {
     cx *= this.k; cy *= this.k; rx *= this.k; ry *= this.k;
     const inside = new Uint8Array(this.w * this.h);
-    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) {
+    const b = this.box(cx - rx, cy - ry, cx + rx, cy + ry);
+    for (let y = b.y0; y < b.y1; y++) for (let x = b.x0; x < b.x1; x++) {
       const nx = (x + 0.5 - cx) / rx, ny = (y + 0.5 - cy) / ry;
       if (nx * nx + ny * ny <= 1) inside[y * this.w + x] = 1;
     }
-    this.paint(inside, (x, y) => {
+    this.paint(b, inside, (x, y) => {
       const nx = (x + 0.5 - cx) / rx, ny = (y + 0.5 - cy) / ry;
       return [nx, ny, Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny))];
     }, r, o);
@@ -189,11 +201,13 @@ export class PixelCanvas {
       const px = x0 + dx * t, py = y0 + dy * t, rad = r0 + (r1 - r0) * t;
       return { vx: x + 0.5 - px, vy: y + 0.5 - py, rad };
     };
-    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) {
+    const m = Math.max(r0, r1);
+    const b = this.box(Math.min(x0, x1) - m, Math.min(y0, y1) - m, Math.max(x0, x1) + m, Math.max(y0, y1) + m);
+    for (let y = b.y0; y < b.y1; y++) for (let x = b.x0; x < b.x1; x++) {
       const { vx, vy, rad } = at(x, y);
       if (vx * vx + vy * vy <= rad * rad) inside[y * this.w + x] = 1;
     }
-    this.paint(inside, (x, y) => {
+    this.paint(b, inside, (x, y) => {
       const { vx, vy, rad } = at(x, y);
       const nx = vx / rad, ny = vy / rad;
       return [nx, ny, Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny))];
@@ -208,7 +222,9 @@ export class PixelCanvas {
   poly(points: [number, number][], r: Ramp, o: ShapeOpts & { puff?: number } = {}): this {
     points = points.map(([x, y]) => [x * this.k, y * this.k]);
     const inside = new Uint8Array(this.w * this.h);
-    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) {
+    const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+    const b = this.box(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+    for (let y = b.y0; y < b.y1; y++) for (let x = b.x0; x < b.x1; x++) {
       const px = x + 0.5, py = y + 0.5;
       let c = false;
       for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
@@ -222,11 +238,11 @@ export class PixelCanvas {
     const big = 1e4;
     for (let i = 0; i < D.length; i++) D[i] = inside[i] ? big : 0;
     const at = (x: number, y: number) => (x < 0 || y < 0 || x >= this.w || y >= this.h ? 0 : D[y * this.w + x]);
-    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) {
+    for (let y = b.y0; y < b.y1; y++) for (let x = b.x0; x < b.x1; x++) {
       if (!inside[y * this.w + x]) continue;
       D[y * this.w + x] = Math.min(D[y * this.w + x], at(x - 1, y) + 1, at(x, y - 1) + 1, at(x - 1, y - 1) + 1.414, at(x + 1, y - 1) + 1.414);
     }
-    for (let y = this.h - 1; y >= 0; y--) for (let x = this.w - 1; x >= 0; x--) {
+    for (let y = b.y1 - 1; y >= b.y0; y--) for (let x = b.x1 - 1; x >= b.x0; x--) {
       if (!inside[y * this.w + x]) continue;
       D[y * this.w + x] = Math.min(D[y * this.w + x], at(x + 1, y) + 1, at(x, y + 1) + 1, at(x + 1, y + 1) + 1.414, at(x - 1, y + 1) + 1.414);
     }
@@ -234,7 +250,7 @@ export class PixelCanvas {
     for (const v of D) if (v < big && v > maxD) maxD = v;
     const puff = o.puff ?? 1;
     const h = (x: number, y: number) => Math.min(at(x, y), maxD) * puff;
-    this.paint(inside, (x, y) => {
+    this.paint(b, inside, (x, y) => {
       const gx = (h(x + 1, y) - h(x - 1, y)) * 0.5, gy = (h(x, y + 1) - h(x, y - 1)) * 0.5;
       const nz = 1.2;
       const m = Math.hypot(gx, gy, nz);
@@ -255,6 +271,15 @@ export class PixelCanvas {
       }
     }
     return this;
+  }
+
+  /** A copy of the current picture. */
+  clone(): PixelCanvas {
+    const c = new PixelCanvas(this.w, this.h, this.k);
+    c.data.set(this.data);
+    c.layer.set(this.layer);
+    c.nextLayer = this.nextLayer;
+    return c;
   }
 
   /** Mirrors the whole picture left-to-right (e.g. a profile that should face the other way). */
