@@ -4,9 +4,9 @@ import { makeBattleCreature } from "@/data/creatures";
 import type { CreatureType } from "@/types";
 import { TYPE_LABELS } from "@/data/typeLabels";
 import { drawPanel } from "@/gfx/panel";
-import { fitSpriteScale } from "@/gfx/spriteScale";
+import { FEET_Y, heroSheet, playStanding, playWalking } from "@/gfx/worldSprites";
 import { getInventory, setParty, equipItem } from "@/systems/playerState";
-import { BASE_WIDTH, GAME_HEIGHT, centerFixedLayout } from "@/config";
+import { BASE_WIDTH, GAME_HEIGHT, SCREEN_K, centerFixedLayout } from "@/config";
 
 const TYPE_COLORS: Record<CreatureType, string> = {
   grass:    "#4cbb5c", poison:   "#8040c0", fire:     "#e84a35",
@@ -51,6 +51,10 @@ const STARTERS: StarterDef[] = [
 
 const SPR_X: [number, number, number] = [120, 240, 360];
 const SPR_Y = 148;
+const SPR_FEET_Y = 200;
+/** Size of the chosen class and of the others: always a whole number of canvas pixels per art pixel. */
+const SCALE_ON  = 2;
+const SCALE_OFF = Math.max(1, Math.round((SCREEN_K * 4) / 3)) / SCREEN_K;
 const HL_W  = 98;
 const HL_H  = 142;
 const HL_TOP = 68;
@@ -68,7 +72,7 @@ export class StarterScene extends Phaser.Scene {
   private confirmKey!: Phaser.Input.Keyboard.Key;
 
   private selected  = 1; // start on the Mage (center)
-  private sprites:    Phaser.GameObjects.Image[] = [];
+  private sprites:    Phaser.GameObjects.Sprite[] = [];
   private highlight!: Phaser.GameObjects.Graphics;
   private nameText!:  Phaser.GameObjects.Text;
   private descText!:  Phaser.GameObjects.Text;
@@ -108,11 +112,6 @@ export class StarterScene extends Phaser.Scene {
     const card = this.add.graphics();
     drawPanel(card, 34, 60, W - 68, 170, { cut: 4, fill: 0x0c1030, fillAlpha: 0.78, border: 0x24389a, borderWidth: 1.5 });
 
-    // Shadow ellipses under each sprite (grounding)
-    const shadowGfx = this.add.graphics();
-    shadowGfx.fillStyle(0x000000, 0.22);
-    for (const x of SPR_X) shadowGfx.fillEllipse(x, 216, 78, 10);
-
     // ── Title ────────────────────────────────────────────────────────────────
     this.add.text(W / 2, 20, "CHOOSE YOUR CLASS", {
       fontSize: "13px", color: "#ddeeff",
@@ -127,10 +126,12 @@ export class StarterScene extends Phaser.Scene {
     this.highlight = this.add.graphics().setDepth(3);
 
     // ── Starter sprites ──────────────────────────────────────────────────────
+    this.sprites = [];
     for (let i = 0; i < 3; i++) {
       const spr = this.add
-        .image(SPR_X[i], SPR_Y, `creature-front-${STARTERS[i].speciesId}`)
-        .setScale((i === this.selected ? 1.65 : 1.2) * this.fit64(`creature-front-${STARTERS[i].speciesId}`))
+        .sprite(SPR_X[i], SPR_FEET_Y, heroSheet(STARTERS[i].speciesId))
+        .setOrigin(0.5, FEET_Y)
+        .setScale(i === this.selected ? SCALE_ON : SCALE_OFF)
         .setAlpha(i === this.selected ? 1.0 : 0.42)
         .setDepth(4);
       this.sprites.push(spr);
@@ -214,10 +215,6 @@ export class StarterScene extends Phaser.Scene {
 
   // ── Private ──────────────────────────────────────────────────────────────────
 
-  private fit64(key: string): number {
-    return fitSpriteScale(this, key, 64);
-  }
-
   private step(dir: 1 | -1): void {
     this.selected = (this.selected + dir + 3) % 3;
     playSfx(this, "move");
@@ -249,11 +246,13 @@ export class StarterScene extends Phaser.Scene {
     this.highlight.clear();
     drawPanel(this.highlight, hx - HL_W / 2, HL_TOP, HL_W, HL_H, { cut: 3, fill: 0x2244cc, fillAlpha: 0.16, border: 0x5a98ff, shadow: false });
 
-    // Tween sprites: selected grows, others shrink + dim
+    // Tween sprites: selected grows and walks on the spot, others shrink + dim
     for (let i = 0; i < 3; i++) {
+      if (i === this.selected) playWalking(this, this.sprites[i], "down");
+      else playStanding(this, this.sprites[i], "down");
       this.tweens.add({
         targets: this.sprites[i],
-        scale: (i === this.selected ? 1.65 : 1.2) * this.fit64(`creature-front-${STARTERS[i].speciesId}`),
+        scale: i === this.selected ? SCALE_ON : SCALE_OFF,
         alpha: i === this.selected ? 1.0  : 0.42,
         duration: 150,
         ease: "Quad.Out",

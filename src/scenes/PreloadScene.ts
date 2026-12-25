@@ -2,6 +2,8 @@ import Phaser from "phaser";
 import { loadGame } from "@/systems/saveLoad";
 import { loadSoundSetting, prepareSfx } from "@/audio/sound";
 import { loadMusicSetting } from "@/audio/music";
+import { loadWorldSprites } from "@/gfx/worldSprites";
+import { loadBattleSprites } from "@/gfx/battleSprites";
 import { applyScreenScale, LOGICAL_W, LOGICAL_H } from "@/config";
 
 export class PreloadScene extends Phaser.Scene {
@@ -29,7 +31,7 @@ export class PreloadScene extends Phaser.Scene {
       .rectangle(W / 2 - 100, H / 2 + 10, 0, 8, 0x4488ff)
       .setOrigin(0, 0.5);
 
-    const label = this.add.text(W / 2, H / 2 + 28, "Loading…", {
+    this.add.text(W / 2, H / 2 + 28, "Loading…", {
       fontSize: "9px",
       color: "#556688",
       fontFamily: "monospace",
@@ -38,13 +40,9 @@ export class PreloadScene extends Phaser.Scene {
     this.load.on("progress", (v: number) => {
       bar.width = 200 * v;
     });
-    this.load.on("filedone", (_key: string, file: { key: string }) => {
-      label.setText(file.key);
-    });
 
-    // Battle-creature sprites are generated procedurally in BootScene (see
-    // src/gfx/creatureSprites.ts) rather than loaded from files - nothing to
-    // queue here today, but this scaffold stays in place for future asset loads.
+    loadWorldSprites(this);
+    loadBattleSprites(this);
   }
 
   async create() {

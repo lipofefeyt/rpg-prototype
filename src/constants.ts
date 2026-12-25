@@ -37,7 +37,6 @@ export const PLAINS_ROWS = 22;
 export const PLAINS_PATH_ROW = 10;
 
 // Player/NPC spritesheet — idle frame base per direction (frame = base + 0/1/2)
-export const ANIM_BASE = { down: 0, up: 3, left: 6, right: 9 } as const;
 
 // In-game clock speed: how many real milliseconds = 1 in-game minute
 // (divided by VITE_CLOCK_SPEED_MULT so test builds can speed up the day/night cycle)

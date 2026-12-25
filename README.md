@@ -70,3 +70,8 @@ open `chrome://inspect` on the PC with the phone attached.
 
 Icon and splash art are generated from `resources/icon.png` and `resources/splash.png`:
 `npx capacitor-assets generate --android`.
+
+Characters and monsters come from freely licensed art, mostly the Liberated Pixel Cup collection
+(see [CREDITS.md](CREDITS.md)). `scripts/sprites/build.py` assembles them into `public/sprites`
+and refuses any part whose licence asks for more than credit; edit its outfits to change how
+someone looks. It needs Python with Pillow and NumPy.

@@ -19,8 +19,6 @@ export interface NpcDef {
   tileY: number;
   facing: Direction;
   scriptId: string;
-  /** Clothing colour, for NPCs without their own look (gfx/pixelart/characters.ts). */
-  tint: number;
   /** Which shop opens after the dialogue ("village" | "outpost"; see equipment.ts). */
   shop?: string;
   /** Quests this NPC gives, checked in order (see systems/quests.ts). */
@@ -276,10 +274,10 @@ export const ZONES: Record<string, ZoneDef> = {
     defaultSpawnX: PATH_COL,
     defaultSpawnY: PATH_ROW,
     npcs: [
-      { id: "elder",    name: "Elder Oak",     tileX: 23, tileY: 18, facing: "right", scriptId: "npc_elder",    tint: 0xffddaa, questIds: ["rats", "scout_cave", "scout_forest", "scout_plains"] },
-      { id: "guard",    name: "Guard",         tileX: 27, tileY: 22, facing: "left",  scriptId: "npc_guard",    tint: 0xaabbff, questIds: ["crows"] },
-      { id: "innkeeper", name: "Innkeeper Mara", tileX: 27, tileY: 17, facing: "down", scriptId: "npc_innkeeper", tint: 0xffb0b0, inn: true },
-      { id: "merchant", name: "Merchant",      tileX: 23, tileY: 23, facing: "right", scriptId: "npc_merchant", tint: 0xaaffbb, shop: "village", questIds: ["imps"] },
+      { id: "elder",    name: "Elder Oak",     tileX: 23, tileY: 18, facing: "right", scriptId: "npc_elder",    questIds: ["rats", "scout_cave", "scout_forest", "scout_plains"] },
+      { id: "guard",    name: "Guard",         tileX: 27, tileY: 22, facing: "left",  scriptId: "npc_guard",    questIds: ["crows"] },
+      { id: "innkeeper", name: "Innkeeper Mara", tileX: 27, tileY: 17, facing: "down", scriptId: "npc_innkeeper", inn: true },
+      { id: "merchant", name: "Merchant",      tileX: 23, tileY: 23, facing: "right", scriptId: "npc_merchant", shop: "village", questIds: ["imps"] },
     ],
     signs: [
       { tileX: 24, tileY: 19, scriptId: "sign_crossroads" },
@@ -313,8 +311,8 @@ export const ZONES: Record<string, ZoneDef> = {
     defaultSpawnX: CAVE_EXIT_COL,
     defaultSpawnY: CAVE_ROWS - 3,
     npcs: [
-      { id: "miner", name: "Miner Cole", tileX: 15, tileY: 8, facing: "left", scriptId: "npc_miner", tint: 0xffcc88, questIds: ["golems", "warden"] },
-      { id: "warden", name: "Cavern Warden", tileX: 12, tileY: 6, facing: "down", scriptId: "boss_warden_intro", tint: 0xffffff, boss: "cavern_warden" },
+      { id: "miner", name: "Miner Cole", tileX: 15, tileY: 8, facing: "left", scriptId: "npc_miner", questIds: ["golems", "warden"] },
+      { id: "warden", name: "Cavern Warden", tileX: 12, tileY: 6, facing: "down", scriptId: "boss_warden_intro", boss: "cavern_warden" },
     ],
     signs: [
       { tileX: CAVE_EXIT_COL, tileY: CAVE_ROWS - 4, scriptId: "sign_cave_exit" },
@@ -335,9 +333,9 @@ export const ZONES: Record<string, ZoneDef> = {
     defaultSpawnX: SEASIDE_PATH_COL,
     defaultSpawnY: 2,
     npcs: [
-      { id: "innkeeper2", name: "Innkeeper Bram", tileX: SEASIDE_PATH_COL + 4, tileY: 5, facing: "left", scriptId: "npc_innkeeper2", tint: 0xb0d0ff, inn: true },
-      { id: "fisherman", name: "Fisherman Tam", tileX: SEASIDE_PATH_COL - 3, tileY: 8,  facing: "right", scriptId: "npc_fisherman", tint: 0xaaccee, questIds: ["carp"] },
-      { id: "sailor",    name: "Sailor Reyes",  tileX: SEASIDE_PATH_COL + 3, tileY: 12, facing: "left",  scriptId: "npc_sailor",    tint: 0xeecc88, questIds: ["tame_first"] },
+      { id: "innkeeper2", name: "Innkeeper Bram", tileX: SEASIDE_PATH_COL + 4, tileY: 5, facing: "left", scriptId: "npc_innkeeper2", inn: true },
+      { id: "fisherman", name: "Fisherman Tam", tileX: SEASIDE_PATH_COL - 3, tileY: 8,  facing: "right", scriptId: "npc_fisherman", questIds: ["carp"] },
+      { id: "sailor",    name: "Sailor Reyes",  tileX: SEASIDE_PATH_COL + 3, tileY: 12, facing: "left",  scriptId: "npc_sailor",    questIds: ["tame_first"] },
     ],
     signs: [
       { tileX: SEASIDE_PATH_COL, tileY: SEASIDE_ROWS - 3, scriptId: "sign_seaside_shore" },
@@ -362,8 +360,8 @@ export const ZONES: Record<string, ZoneDef> = {
     defaultSpawnX: FOREST_COLS - 3,
     defaultSpawnY: FOREST_PATH_ROW,
     npcs: [
-      { id: "hermit", name: "Hermit Elm", tileX: 30, tileY: 9, facing: "down", scriptId: "npc_hermit", tint: 0xa8d89a, questIds: ["wolves", "briar"] },
-      { id: "briarqueen", name: "Briarqueen", tileX: 5, tileY: FOREST_PATH_ROW, facing: "right", scriptId: "boss_briarqueen_intro", tint: 0xffffff, boss: "briarqueen" },
+      { id: "hermit", name: "Hermit Elm", tileX: 30, tileY: 9, facing: "down", scriptId: "npc_hermit", questIds: ["wolves", "briar"] },
+      { id: "briarqueen", name: "Briarqueen", tileX: 5, tileY: FOREST_PATH_ROW, facing: "right", scriptId: "boss_briarqueen_intro", boss: "briarqueen" },
     ],
     signs: [
       { tileX: FOREST_COLS - 4, tileY: FOREST_PATH_ROW + 1, scriptId: "sign_forest_entrance" },
@@ -388,10 +386,10 @@ export const ZONES: Record<string, ZoneDef> = {
     defaultSpawnX: 3,
     defaultSpawnY: PLAINS_PATH_ROW,
     npcs: [
-      { id: "smith",     name: "Smith Hild",    tileX: 7,  tileY: PLAINS_PATH_ROW - 2, facing: "down", scriptId: "npc_smith",     tint: 0xd0a070, shop: "outpost", questIds: ["hawks"] },
-      { id: "innkeeper3", name: "Innkeeper Odo", tileX: 10, tileY: PLAINS_PATH_ROW + 2, facing: "up",   scriptId: "npc_innkeeper3", tint: 0xb0ffb0, inn: true },
-      { id: "scout",     name: "Scout Alder",   tileX: 12, tileY: PLAINS_PATH_ROW - 2, facing: "down", scriptId: "npc_scout",     tint: 0xc0c0ff, questIds: ["boars", "grukk"] },
-      { id: "grukk",     name: "Warlord Grukk", tileX: 37, tileY: PLAINS_PATH_ROW, facing: "left", scriptId: "boss_grukk_intro", tint: 0xffffff, boss: "warlord_grukk" },
+      { id: "smith",     name: "Smith Hild",    tileX: 7,  tileY: PLAINS_PATH_ROW - 2, facing: "down", scriptId: "npc_smith",     shop: "outpost", questIds: ["hawks"] },
+      { id: "innkeeper3", name: "Innkeeper Odo", tileX: 10, tileY: PLAINS_PATH_ROW + 2, facing: "up",   scriptId: "npc_innkeeper3", inn: true },
+      { id: "scout",     name: "Scout Alder",   tileX: 12, tileY: PLAINS_PATH_ROW - 2, facing: "down", scriptId: "npc_scout",     questIds: ["boars", "grukk"] },
+      { id: "grukk",     name: "Warlord Grukk", tileX: 37, tileY: PLAINS_PATH_ROW, facing: "left", scriptId: "boss_grukk_intro", boss: "warlord_grukk" },
     ],
     signs: [
       { tileX: 5, tileY: PLAINS_PATH_ROW + 1, scriptId: "sign_plains_outpost" },

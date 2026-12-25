@@ -16,7 +16,8 @@ import type { SfxName } from "@/audio/sfx";
 import { MAX_PARTY_SIZE, blackout, setFlag, addGold, addToInventory, getParty, setParty, getInventory, setInventory, reclaimGear } from "@/systems/playerState";
 import { autosave } from "@/systems/saveLoad";
 import type { WorldScene } from "@/scenes/WorldScene";
-import { centerFixedLayout, attachFpsOverlay, SPRITE_SCALE } from "@/config";
+import { fighterWidth, setFighter, shootsFromAfar } from "@/gfx/battleSprites";
+import { centerFixedLayout, attachFpsOverlay } from "@/config";
 
 // ── Layout ────────────────────────────────────────────────────────────────────
 const W = 480, H = 320;
@@ -89,8 +90,9 @@ export class BattleScene extends Phaser.Scene {
 
   private itemIds: string[] = []; // in-stock item ids backing the current item-select grid
 
-  private wildSprite!: Phaser.GameObjects.Image;
-  private pcSprite!: Phaser.GameObjects.Image;
+  private wildSprite!: Phaser.GameObjects.Sprite;
+  private pcSprite!: Phaser.GameObjects.Sprite;
+  private pcShadow!: Phaser.GameObjects.Ellipse;
 
   private wildHpFill!: Phaser.GameObjects.Graphics;
   private pcHpFill!: Phaser.GameObjects.Graphics;
@@ -161,19 +163,16 @@ export class BattleScene extends Phaser.Scene {
     this.add.rectangle(W / 2, SKY_H / 2,              BG_W, SKY_H,           skyCol);
     this.add.rectangle(W / 2, SKY_H + (FIELD_H - SKY_H) / 2, BG_W, FIELD_H - SKY_H, gndCol);
     this.add.rectangle(W / 2, SKY_H, BG_W, 2, hrzCol);
-    this.add.ellipse(WILD_X, WILD_Y + 2, 56, 10, shdCol, 0.55);
-    this.add.ellipse(PLYR_X, PLYR_Y + 2, 56, 10, shdCol, 0.55);
+    const wildShadow = this.add.ellipse(WILD_X, WILD_Y, 56, 10, shdCol, 0.55);
+    this.pcShadow = this.add.ellipse(PLYR_X, PLYR_Y, 56, 10, shdCol, 0.55);
 
-    // Battle sprites
-    this.wildSprite = this.add
-      .image(WILD_X, WILD_Y, `creature-front-${wildSpeciesId}`)
-      .setOrigin(0.5, 1).setScale(SPRITE_SCALE);
-    this.pcSprite = this.add
-      .image(PLYR_X, PLYR_Y, `creature-back-${this.pc.speciesId}`)
-      .setOrigin(0.5, 1).setScale(SPRITE_SCALE);
-    if (this.boss) this.wildSprite.setScale(1.15 * SPRITE_SCALE); // bosses show a little larger than regular monsters
+    // Battle sprites: the art faces right, so the wild one is mirrored to face the player's
+    this.wildSprite = this.add.sprite(WILD_X, WILD_Y, "").setFlipX(true);
+    setFighter(this, this.wildSprite, wildSpeciesId);
+    wildShadow.width = fighterWidth(this.wildSprite, wildSpeciesId) + 8;
     anchor(this.wildSprite);
-    anchor(this.pcSprite);
+    this.pcSprite = this.add.sprite(PLYR_X, PLYR_Y, "");
+    this.showActiveFighter();
     playEntrance(this, this.wildSprite, 1);
     playEntrance(this, this.pcSprite, -1);
 
@@ -251,6 +250,13 @@ export class BattleScene extends Phaser.Scene {
     // Keys only count while their buttons are up, so nothing can be picked during an animation.
     if (this.state === "menu") { if (this.btnGfx.visible) this.handleMenuInput(); }
     else if (this.gridGfx.visible) this.handleGridInput(); // move-select / item-select / party-select(-forced)
+  }
+
+  /** Shows whoever is fighting on the player's side. */
+  private showActiveFighter(): void {
+    setFighter(this, this.pcSprite, this.pc.speciesId);
+    this.pcShadow.width = fighterWidth(this.pcSprite, this.pc.speciesId) + 8;
+    anchor(this.pcSprite);
   }
 
   // ── Touch input ───────────────────────────────────────────────────────────
@@ -529,7 +535,7 @@ export class BattleScene extends Phaser.Scene {
     this.hideGrid();
     this.activeIndex = i;
     this.pcStages = newStages();
-    this.pcSprite.setTexture(`creature-back-${this.pc.speciesId}`);
+    this.showActiveFighter();
     playSendIn(this, this.pcSprite);
     this.refreshPcHpPanel();
     // Swapping by choice uses up the turn; replacing a fallen fighter doesn't.
@@ -584,7 +590,7 @@ export class BattleScene extends Phaser.Scene {
   /** Applies sleep/freeze/paralysis action-prevention before handing off to doAttack(). */
   private takeTurn(
     attacker: BattleCreature, defender: BattleCreature,
-    defSprite: Phaser.GameObjects.Image, moveId: string, onDone: () => void,
+    defSprite: Phaser.GameObjects.Sprite, moveId: string, onDone: () => void,
   ) {
     if (attacker.currentHp <= 0) { onDone(); return; } // fainted earlier this same turn
 
@@ -615,7 +621,7 @@ export class BattleScene extends Phaser.Scene {
 
   private doAttack(
     attacker: BattleCreature, defender: BattleCreature,
-    defSprite: Phaser.GameObjects.Image,
+    defSprite: Phaser.GameObjects.Sprite,
     moveId: string, onDone: () => void,
   ) {
     const move = MOVES[moveId];
@@ -637,7 +643,7 @@ export class BattleScene extends Phaser.Scene {
       const res = calcDamage(attacker, defender, moveId, this.stagesOf(attacker), this.stagesOf(defender));
       defender.currentHp = Math.max(0, defender.currentHp - res.damage);
       const hitSfx: SfxName = res.isCrit || res.effectiveness >= 2 ? "hitStrong" : res.effectiveness <= 0.5 ? "hitWeak" : "hit";
-      const style = move.category === "physical" ? "melee" : "cast";
+      const style = move.category === "physical" && !shootsFromAfar(attacker.speciesId) ? "melee" : "cast";
       // The hit animation is kicked off at impact; the turn continues once both
       // the attacker has settled and the defender's recoil has finished.
       let pending = 2;
