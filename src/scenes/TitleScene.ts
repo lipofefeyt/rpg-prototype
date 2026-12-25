@@ -17,15 +17,18 @@ const BTN_GAP = 40;
 
 /**
  * Title / intro screen shown after loading: START on a fresh install, or CONTINUE + NEW GAME
- * when a save exists. Works with taps (buttons), arrows + Z/Enter/Space.
+ * when a save exists. NEW GAME asks first, since there is only one save slot. Works with taps (buttons), arrows + Z/Enter/Space.
  */
 export class TitleScene extends Phaser.Scene {
   private options: TitleOption[] = [];
   private selected = 0;
   private gfx!: Phaser.GameObjects.Graphics;
+  private menuItems: Phaser.GameObjects.GameObject[] = []; // labels, tap zones and prompt of the current menu
+  private onBack: (() => void) | null = null;
   private upKey!: Phaser.Input.Keyboard.Key;
   private downKey!: Phaser.Input.Keyboard.Key;
   private keys: Phaser.Input.Keyboard.Key[] = [];
+  private backKeys: Phaser.Input.Keyboard.Key[] = [];
   private canInput = false;
   private leaving = false;
 
@@ -82,29 +85,9 @@ export class TitleScene extends Phaser.Scene {
     }).setOrigin(0.5);
 
     // ── Menu ─────────────────────────────────────────────────────────────────
-    this.options = save
-      ? [
-          { label: "CONTINUE", action: () => this.go("WorldScene", save) },
-          { label: "NEW GAME", action: () => this.go("StarterScene") },
-        ]
-      : [{ label: "START", action: () => this.go("StarterScene") }];
-
     this.gfx = this.add.graphics();
-    this.options.forEach((opt, i) => {
-      const x = (W - BTN_W) / 2;
-      const y = BTN_Y0 + i * BTN_GAP;
-      this.add.text(W / 2, y + BTN_H / 2, opt.label, {
-        fontSize: "13px", color: "#e8f0ff", fontFamily: "monospace", fontStyle: "bold",
-      }).setOrigin(0.5).setDepth(2);
-      const zone = this.add.zone(x, y, BTN_W, BTN_H).setOrigin(0).setInteractive();
-      zone.on("pointerdown", () => {
-        if (!this.canInput || this.leaving) return;
-        this.selected = i;
-        this.redraw();
-        opt.action();
-      });
-    });
-    this.redraw();
+    this.menuItems = [];
+    this.showMainMenu(save);
 
     this.add.text(W / 2, H - 14, "Tap to choose   ·   ↑↓ and Z / Enter on keyboard", {
       fontSize: "8px", color: "#2e3858", fontFamily: "monospace",
@@ -119,6 +102,8 @@ export class TitleScene extends Phaser.Scene {
     this.downKey = kb.addKey(KC.DOWN);
     this.keys = [kb.addKey(KC.Z), kb.addKey(KC.ENTER), kb.addKey(KC.SPACE)];
 
+    this.backKeys = [kb.addKey(KC.X), kb.addKey(KC.ESC)];
+
     this.cameras.main.fadeIn(450, 0, 0, 0);
     this.time.delayedCall(500, () => { this.canInput = true; });
   }
@@ -130,6 +115,62 @@ export class TitleScene extends Phaser.Scene {
     if (JD(this.upKey))   { this.selected = (this.selected + n - 1) % n; this.redraw(); playSfx(this, "move"); }
     if (JD(this.downKey)) { this.selected = (this.selected + 1) % n; this.redraw(); playSfx(this, "move"); }
     if (this.keys.some(k => JD(k))) this.options[this.selected].action();
+    else if (this.backKeys.some(k => JD(k))) this.onBack?.();
+  }
+
+  // ── Menus ─────────────────────────────────────────────────────────────────
+
+  private showMainMenu(save: SaveData | undefined, selected = 0): void {
+    const newGame = () => this.go("StarterScene");
+    this.setMenu(save
+      ? [
+          { label: "CONTINUE", action: () => this.go("WorldScene", save) },
+          { label: "NEW GAME", action: () => { playSfx(this, "select"); this.confirmNewGame(save); } },
+        ]
+      : [{ label: "START", action: newGame }], selected);
+  }
+
+  /** There is one save slot and a new game overwrites it, so say what would be lost and ask. */
+  private confirmNewGame(save: SaveData): void {
+    const hero = save.party[0];
+    const lost = [hero && `Lv.${hero.level} ${hero.name}`, `${save.gold} gold`].filter(Boolean).join(", ");
+    const keep = () => { playSfx(this, "back"); this.showMainMenu(save, 1); };
+    // KEEP sits where NEW GAME was and is preselected, so a double tap can't erase anything.
+    this.setMenu([
+      { label: "START OVER", action: () => this.go("StarterScene") },
+      { label: "KEEP MY SAVE", action: keep },
+    ], 1, `Starting over replaces your saved game:\n${lost}`, keep);
+  }
+
+  private setMenu(options: TitleOption[], selected: number, prompt = "", onBack: (() => void) | null = null): void {
+    const W = BASE_WIDTH;
+    for (const item of this.menuItems) item.destroy();
+    this.menuItems = [];
+    this.options = options;
+    this.selected = selected;
+    this.onBack = onBack;
+
+    if (prompt) {
+      this.menuItems.push(this.add.text(W / 2, 156, prompt, {
+        fontSize: "11px", color: "#ffb080", fontFamily: "monospace", align: "center", lineSpacing: 4,
+      }).setOrigin(0.5));
+    }
+    options.forEach((opt, i) => {
+      const x = (W - BTN_W) / 2;
+      const y = BTN_Y0 + i * BTN_GAP;
+      this.menuItems.push(this.add.text(W / 2, y + BTN_H / 2, opt.label, {
+        fontSize: "13px", color: "#e8f0ff", fontFamily: "monospace", fontStyle: "bold",
+      }).setOrigin(0.5).setDepth(2));
+      const zone = this.add.zone(x, y, BTN_W, BTN_H).setOrigin(0).setInteractive();
+      zone.on("pointerdown", () => {
+        if (!this.canInput || this.leaving) return;
+        this.selected = i;
+        this.redraw();
+        opt.action();
+      });
+      this.menuItems.push(zone);
+    });
+    this.redraw();
   }
 
   private redraw(): void {
