@@ -15,6 +15,7 @@ import { getQuestLog, progressText, rewardText } from "@/systems/quests";
 import type { WorldScene } from "@/scenes/WorldScene";
 import { isSoundOn, playSfx, setSoundOn } from "@/audio/sound";
 import { isMusicOn, setMusicOn } from "@/audio/music";
+import { isVibrationOn, setVibrationOn, vibrate } from "@/systems/haptics";
 import type { SfxName } from "@/audio/sfx";
 import { centerFixedLayout } from "@/config";
 
@@ -267,6 +268,7 @@ export class MenuScene extends Phaser.Scene {
         { label: "Pack", sub: "items & spare gear", act: () => this.push(() => this.pack()) },
         { label: "Sound", sub: isSoundOn() ? "on" : "off", act: () => { setSoundOn(!isSoundOn()); playSfx(this, "select"); } },
         { label: "Music", sub: isMusicOn() ? "on" : "off", act: () => setMusicOn(this.game, !isMusicOn()) },
+        { label: "Vibration", sub: isVibrationOn() ? "on" : "off", act: () => { setVibrationOn(!isVibrationOn()); vibrate(); } },
         { label: "Close", sfx: "back", act: () => this.close() },
       ],
       info: (i) => [
@@ -275,6 +277,7 @@ export class MenuScene extends Phaser.Scene {
          "Use healing items, and review spare gear.",
          "Turn sound effects on or off.",
          "Turn music on or off.",
+         "A light buzz when you press the on-screen buttons.",
          "Back to the road."][i] ?? "",
       ],
     };

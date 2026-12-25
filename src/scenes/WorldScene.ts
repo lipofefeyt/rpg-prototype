@@ -4,7 +4,7 @@ import { TILE_SIZE, MS_PER_GAME_MINUTE, TILE_GRASS, TILE_PATH, TILE_TALLGRASS, T
 import {
   ENCOUNTER_RATE_MULT, FORCE_SPECIES, applyScreenScale, CANVAS_W, CANVAS_H, WORLD_K, WORLD_VIEW_W, WORLD_VIEW_H,
 } from "@/config";
-import { ZONES, npcClaims, type ZoneDef, type NpcDef } from "@/data/zones";
+import { ZONES, npcClaims, type ZoneDef, type NpcDef, type SignDef } from "@/data/zones";
 import type { BattleInitData } from "@/scenes/BattleScene";
 import { SCRIPTS } from "@/data/scripts";
 import { playSfx } from "@/audio/sound";
@@ -15,13 +15,16 @@ import { UI_FONT } from "@/gfx/crispText";
 import { BOSSES, bossFlag } from "@/data/bosses";
 import { hasFlag } from "@/systems/playerState";
 import { getTouchState, type TouchState } from "@/systems/touchInput";
+import { vibrate } from "@/systems/haptics";
 import { autosave, type WorldSaveState } from "@/systems/saveLoad";
 import {
   acceptQuest, markerFor, pickNpcQuest, progressText, recordVisit, turnInQuest,
 } from "@/systems/quests";
 
-/** Walking speed in logical px per ms (one tile in 200 ms). */
-const WALK_SPEED = TILE_SIZE / 200;
+/** Speeds in logical px per ms: one tile in 200 ms walking, 125 ms running. */
+const WALK_SPEED = TILE_SIZE / 200, RUN_SPEED = TILE_SIZE / 125;
+/** Running takes longer strides: the walk cycle advances this much per px compared to walking. */
+const RUN_STRIDE = 0.7;
 /** After a hitch (loading, a notification...) don't make up for more than this much time at once. */
 const MAX_STEP_MS = 100;
 
@@ -47,6 +50,8 @@ function pickByWeight<T extends { weight: number }>(pool: T[]): T {
 }
 
 const OPPOSITE: Record<Direction, Direction> = { up: "down", down: "up", left: "right", right: "left" };
+
+const DIRECTIONS: Direction[] = ["up", "down", "left", "right"];
 
 const DIR_DELTA: Record<Direction, { dx: number; dy: number }> = {
   up:    { dx:  0, dy: -1 },
@@ -76,6 +81,7 @@ export class WorldScene extends Phaser.Scene {
   private player!: Phaser.GameObjects.Sprite;
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd!: Record<Direction, Phaser.Input.Keyboard.Key>;
+  private runKey!: Phaser.Input.Keyboard.Key;
   private actionKey!: Phaser.Input.Keyboard.Key;
   private menuKeys: Phaser.Input.Keyboard.Key[] = [];
   private forcedCount = 0; // round-robin index for VITE_FORCE_SPECIES
@@ -100,6 +106,8 @@ export class WorldScene extends Phaser.Scene {
   private isMoving = false; // between two tiles, or changing zone
   private changingZone = false;
   private stepLeft = 0;     // logical px still to go to reach the tile being walked to
+  private turnedBack = false; // walking back to the tile this step started from
+  private nextTurn: Direction | null = null; // asked for between two tiles, taken at the next one even if let go of
   private walked = 0;       // logical px walked since last standing still, picks the walk frame
   private talkingTo: { sprite: Phaser.GameObjects.Sprite; facing: Direction } | null = null;
   private dialogueLocked = false;
@@ -123,7 +131,7 @@ export class WorldScene extends Phaser.Scene {
     this.direction = resume?.direction ?? "down";
 
     // ── Player ──────────────────────────────────────────────────────────────
-    this.isMoving = this.changingZone = false;
+    this.isMoving = this.changingZone = this.turnedBack = false;
     this.talkingTo = null;
     const hero = heroSheet((this.game.registry.get("starterSpeciesId") as number | undefined) ?? 4);
     this.player = this.add.sprite(footX(this.tileX), footY(this.tileY), hero, standFrame(this.direction))
@@ -147,6 +155,7 @@ export class WorldScene extends Phaser.Scene {
       left:  this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.A),
       right: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.D),
     };
+    this.runKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT);
     this.actionKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.Z);
     this.menuKeys = [Phaser.Input.Keyboard.KeyCodes.X, Phaser.Input.Keyboard.KeyCodes.M, Phaser.Input.Keyboard.KeyCodes.ESC]
       .map(code => this.input.keyboard!.addKey(code));
@@ -193,21 +202,36 @@ export class WorldScene extends Phaser.Scene {
       if (!this.actionKey.isDown) this.requireZRelease = false;
     }
 
-    if (this.changingZone) { this.touch.actionPressed = this.touch.menuPressed = false; return; }
+    if (this.changingZone) { this.takeButtons(); return; }
     if (!this.isMoving && this.handleButtons()) return;
-    this.walk(Math.min(delta, MAX_STEP_MS) * WALK_SPEED);
+    this.walk(Math.min(delta, MAX_STEP_MS));
   }
 
-  /** The menu and action buttons, which wait until the player is standing on a tile. True if one did something. */
-  private handleButtons(): boolean {
-    const { menuPressed, actionPressed } = this.touch;
+  /** Reads and clears the one-shot touches. */
+  private takeButtons() {
+    const { menuPressed, actionPressed, tap } = this.touch;
     this.touch.menuPressed = this.touch.actionPressed = false;
+    this.touch.tap = null;
+    return { menuPressed, actionPressed, tap };
+  }
+
+  /** The menu and action buttons and taps, which wait until the player is standing on a tile. True if one did something. */
+  private handleButtons(): boolean {
+    const { menuPressed, actionPressed, tap } = this.takeButtons();
     if (menuPressed || this.menuKeys.some(k => Phaser.Input.Keyboard.JustDown(k))) {
       this.stand();
       this.openMenu("pause");
       return true;
     }
     if (!this.requireZRelease && (Phaser.Input.Keyboard.JustDown(this.actionKey) || actionPressed)) {
+      this.stand();
+      this.tryInteract();
+      return true;
+    }
+    const tapped = tap && this.tappedNeighbour(tap);
+    if (tapped) {
+      vibrate();
+      this.direction = tapped;
       this.stand();
       this.tryInteract();
       return true;
@@ -313,12 +337,15 @@ export class WorldScene extends Phaser.Scene {
 
   // ── Movement ──────────────────────────────────────────────────────────────
 
-  private readInput(): Direction | null {
-    if (this.cursors.up.isDown    || this.wasd.up.isDown    || this.touch.up)    return "up";
-    if (this.cursors.down.isDown  || this.wasd.down.isDown  || this.touch.down)  return "down";
-    if (this.cursors.left.isDown  || this.wasd.left.isDown  || this.touch.left)  return "left";
-    if (this.cursors.right.isDown || this.wasd.right.isDown || this.touch.right) return "right";
-    return null;
+  /** The directions being held, the one to try first at the front: the newest key, or where the stick points most. */
+  private readInput(): Direction[] {
+    const keys = DIRECTIONS
+      .map(dir => ({ dir, since: Math.max(0, ...[this.cursors[dir], this.wasd[dir]].filter(k => k.isDown).map(k => k.timeDown)) }))
+      .filter(k => k.since > 0)
+      .sort((a, b) => b.since - a.since)
+      .map(k => k.dir);
+    const dirs = keys.length ? keys : this.touch.dirs;
+    return dirs.filter(d => d !== OPPOSITE[dirs[0]]);
   }
 
   private isWalkable(tx: number, ty: number): boolean {
@@ -333,11 +360,16 @@ export class WorldScene extends Phaser.Scene {
         || tile.index === TILE_TALLGRASS || tile.index === TILE_CAVE_FLOOR;
   }
 
-  /** Starts walking to the next tile in [dir], or just turns that way if something is there. */
-  private tryStep(dir: Direction): boolean {
-    this.direction = dir;
-    const { dx, dy } = DIR_DELTA[dir];
-    if (!this.isWalkable(this.tileX + dx, this.tileY + dy)) return false;
+  /**
+   * Starts walking to the next tile in the first of [dirs] that is free, so holding a diagonal slides
+   * along walls. If none is, just turns towards the first.
+   */
+  private tryStep(dirs: Direction[]): boolean {
+    if (!dirs.length) return false;
+    const free = dirs.find(d => this.isWalkable(this.tileX + DIR_DELTA[d].dx, this.tileY + DIR_DELTA[d].dy));
+    this.direction = free ?? dirs[0];
+    if (!free) return false;
+    const { dx, dy } = DIR_DELTA[free];
     this.tileX += dx;
     this.tileY += dy;
     this.isMoving = true;
@@ -346,24 +378,44 @@ export class WorldScene extends Phaser.Scene {
     return true;
   }
 
+  /** Turns around between two tiles, without finishing the step first. */
+  private turnBack(): void {
+    const { dx, dy } = DIR_DELTA[this.direction];
+    this.tileX -= dx;
+    this.tileY -= dy;
+    this.stepLeft = TILE_SIZE - this.stepLeft;
+    this.direction = OPPOSITE[this.direction];
+    this.turnedBack = !this.turnedBack;
+    this.player.setDepth(rowDepth(this.tileY));
+  }
+
   /**
-   * Moves the player on by [px], starting the next tile with whatever is left over from the last:
+   * Moves the player on for [ms], starting the next tile with whatever is left over from the last:
    * while a direction is held the speed never changes and the walk cycle never restarts.
    */
-  private walk(px: number): void {
+  private walk(ms: number): void {
+    const held = this.readInput();
+    if (this.isMoving && held.length) {
+      if (held[0] === OPPOSITE[this.direction]) this.turnBack();
+      this.nextTurn = held[0] === this.direction ? null : held[0];
+    }
+    const running = this.runKey.isDown || this.touch.run;
+    let px = ms * (running ? RUN_SPEED : WALK_SPEED);
     while (px > 0) {
       if (!this.isMoving) {
-        const dir = this.readInput();
-        if (!dir || !this.tryStep(dir)) { this.stand(); return; }
+        const dirs = held.length ? held : this.nextTurn ? [this.nextTurn] : [];
+        this.nextTurn = null;
+        if (!this.tryStep(dirs)) { this.stand(); return; }
       }
       const go = Math.min(px, this.stepLeft);
       px -= go;
       this.stepLeft -= go;
-      this.walked += go;
+      this.walked += go * (running ? RUN_STRIDE : 1);
       if (this.stepLeft <= 0) {
         this.isMoving = false;
-        if (this.arrive()) return;
-        if (this.touch.menuPressed || this.touch.actionPressed) break; // answered next frame, on this tile
+        if (this.turnedBack) this.turnedBack = false; // never left this tile
+        else if (this.arrive()) return;
+        if (this.touch.menuPressed || this.touch.actionPressed || this.touch.tap) break; // answered next frame, on this tile
       }
     }
     const { dx, dy } = DIR_DELTA[this.direction];
@@ -376,6 +428,7 @@ export class WorldScene extends Phaser.Scene {
   /** Stops on the current tile. */
   private stand(): void {
     this.walked = 0;
+    this.nextTurn = null;
     this.player.setPosition(footX(this.tileX), footY(this.tileY));
     playStanding(this, this.player, this.direction);
     this.centreCamera();
@@ -399,17 +452,32 @@ export class WorldScene extends Phaser.Scene {
 
   // ── Interaction ───────────────────────────────────────────────────────────
 
-  private tryInteract(): void {
-    const { dx, dy } = DIR_DELTA[this.direction];
-    const tx = this.tileX + dx;
-    const ty = this.tileY + dy;
-
+  /** Who or what is next to the player in [dir]. */
+  private neighbour(dir: Direction): { npc?: NpcDef; sign?: SignDef } {
+    const tx = this.tileX + DIR_DELTA[dir].dx;
+    const ty = this.tileY + DIR_DELTA[dir].dy;
     const sign = this.currentZone.signs.find(s => s.tileX === tx && s.tileY === ty);
-
-    // Check NPCs: the one on the tile ahead, or else one whose space starts there (see npcClaims)
+    // NPCs: the one on that tile, or else one whose space starts there (see npcClaims)
     const active = this.currentZone.npcs.filter(n => this.isNpcActive(n));
     const npc = active.find(n => n.tileX === tx && n.tileY === ty)
       ?? (sign ? undefined : active.find(n => npcClaims(n, tx, ty)));
+    return { npc, sign };
+  }
+
+  /** The direction of the person or sign next to the player that a tap at [tap] (canvas px) landed on, if any. */
+  private tappedNeighbour(tap: { x: number; y: number }): Direction | undefined {
+    const { x, y } = this.cameras.main.getWorldPoint(tap.x, tap.y);
+    const near = (tileX: number, tileY: number, halfW: number, h: number) =>
+      Math.abs(x - footX(tileX)) <= halfW && y <= footY(tileY) + 6 && y >= footY(tileY) - h;
+    return DIRECTIONS.find(dir => {
+      const { npc, sign } = this.neighbour(dir);
+      if (npc) return near(npc.tileX, npc.tileY, npc.boss ? 22 : 13, npc.boss ? 52 : 40);
+      return !!sign && near(sign.tileX, sign.tileY, 11, 20);
+    });
+  }
+
+  private tryInteract(): void {
+    const { npc, sign } = this.neighbour(this.direction);
     if (npc?.boss) {
       this.pendingBoss = npc.boss;
       this.showDialogue(SCRIPTS[npc.scriptId] ?? [`[Missing script: ${npc.scriptId}]`], npc.name);

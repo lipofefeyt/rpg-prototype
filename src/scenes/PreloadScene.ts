@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { loadGame } from "@/systems/saveLoad";
 import { loadSoundSetting, prepareSfx } from "@/audio/sound";
 import { loadMusicSetting } from "@/audio/music";
+import { loadVibrationSetting } from "@/systems/haptics";
 import { loadWorldSprites } from "@/gfx/worldSprites";
 import { loadBattleSprites } from "@/gfx/battleSprites";
 import { applyScreenScale, LOGICAL_W, LOGICAL_H } from "@/config";
@@ -48,7 +49,7 @@ export class PreloadScene extends Phaser.Scene {
   async create() {
     // Only look for a save here; TitleScene applies it if the player picks CONTINUE
     // (so NEW GAME starts from a clean registry).
-    await Promise.all([loadSoundSetting(), loadMusicSetting()]).catch(() => { /* keep the defaults */ });
+    await Promise.all([loadSoundSetting(), loadMusicSetting(), loadVibrationSetting()]).catch(() => { /* keep the defaults */ });
     prepareSfx(this.game);
     const save = await loadGame();
     if (save) this.game.registry.set("pendingSave", save);
