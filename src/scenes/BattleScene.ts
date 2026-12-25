@@ -16,7 +16,7 @@ import type { SfxName } from "@/audio/sfx";
 import { MAX_PARTY_SIZE, blackout, setFlag, addGold, addToInventory, getParty, setParty, getInventory, setInventory, reclaimGear } from "@/systems/playerState";
 import { autosave } from "@/systems/saveLoad";
 import type { WorldScene } from "@/scenes/WorldScene";
-import { castShadow, setFighter, shootsFromAfar } from "@/gfx/battleSprites";
+import { castShadow, followShadow, setFighter, shootsFromAfar } from "@/gfx/battleSprites";
 import {
   BACK, CELLS, FIELD_H, HORIZON_Y, HP_BAR_H, PLAYER_HP, PLAYER_POS, TEXT, WILD_HP, WILD_POS, inside,
 } from "@/gfx/battleLayout";
@@ -81,6 +81,7 @@ export class BattleScene extends Phaser.Scene {
   private wildSprite!: Phaser.GameObjects.Sprite;
   private pcSprite!: Phaser.GameObjects.Sprite;
   private pcShadow!: Phaser.GameObjects.Ellipse;
+  private wildShadow!: Phaser.GameObjects.Ellipse;
 
   private wildHpFill!: Phaser.GameObjects.Graphics;
   private pcHpFill!: Phaser.GameObjects.Graphics;
@@ -151,13 +152,13 @@ export class BattleScene extends Phaser.Scene {
     this.fillBands(field, 0, HORIZON_Y, bg.sky, -0.12, 0.25);
     this.fillBands(field, HORIZON_Y, FIELD_H, bg.ground, 0.14, -0.16);
     field.fillStyle(bg.horizon).fillRect(0, HORIZON_Y - 1, LOGICAL_W, 2);
-    const wildShadow = this.add.ellipse(WILD_POS.x, WILD_POS.y, 56, 14, bg.shadow, 0.55);
+    this.wildShadow = this.add.ellipse(WILD_POS.x, WILD_POS.y, 56, 14, bg.shadow, 0.55);
     this.pcShadow = this.add.ellipse(PLAYER_POS.x, PLAYER_POS.y, 56, 14, bg.shadow, 0.55);
 
     // Battle sprites: the art faces right, so the wild one is mirrored to face the player's
     this.wildSprite = this.add.sprite(WILD_POS.x, WILD_POS.y, "").setFlipX(true);
     setFighter(this, this.wildSprite, wildSpeciesId);
-    castShadow(wildShadow, this.wildSprite);
+    castShadow(this.wildShadow, this.wildSprite);
     anchor(this.wildSprite);
     this.pcSprite = this.add.sprite(PLAYER_POS.x, PLAYER_POS.y, "");
     this.showActiveFighter();
@@ -227,6 +228,8 @@ export class BattleScene extends Phaser.Scene {
   }
 
   update() {
+    followShadow(this.wildShadow, this.wildSprite);
+    followShadow(this.pcShadow, this.pcSprite);
     const JD = Phaser.Input.Keyboard.JustDown;
     if (this.msgWaiting) { if (JD(this.zKey)) this.advanceMsg(); return; }
     // Keys only count while their buttons are up, so nothing can be picked during an animation.
@@ -292,14 +295,19 @@ export class BattleScene extends Phaser.Scene {
   private showMsg(line: Line, onDone?: () => void) {
     const text = typeof line === "string" ? line : line.text;
     if (typeof line !== "string") playSfx(this, line.sfx);
-    this.msgText.setWordWrapWidth(TEXT.w).setText(text);
+    this.writeText(text, TEXT.w);
     this.msgCallback = onDone ?? null;
     this.msgWaiting = true;
   }
 
   /** Text next to a choice of buttons, which leave it less room than a message has. */
   private prompt(text: string) {
-    this.msgText.setWordWrapWidth(TEXT.promptW).setText(text);
+    this.writeText(text, TEXT.promptW);
+  }
+
+  private writeText(text: string, width: number) {
+    this.msgText.style.wordWrapWidth = width; // not setWordWrapWidth(), which would first redraw the old text
+    this.msgText.setText(text);
   }
 
   private advanceMsg() {

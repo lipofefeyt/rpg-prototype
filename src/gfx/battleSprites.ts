@@ -1,6 +1,6 @@
 import type Phaser from "phaser";
 import { SCREEN_K } from "@/config";
-import { FIELD_H } from "@/gfx/battleLayout";
+import { FIELD_H, MAX_FIGHTER_H } from "@/gfx/battleLayout";
 import BATTLE_ART from "@/data/battleArt.json";
 
 /**
@@ -19,7 +19,7 @@ interface BattleArt {
 }
 const ART = BATTLE_ART as Record<string, BattleArt>;
 
-/** Canvas pixels per art pixel for a person in battle: as large as still leaves the biggest boss below the HP panels. */
+/** Canvas pixels per art pixel for a person in battle, who takes up a bit under half the field's height. */
 const BATTLE_K = Math.max(1, Math.floor((FIELD_H * SCREEN_K * 0.45) / 50));
 
 export const BATTLE_SPECIES = Object.keys(ART).map(Number);
@@ -48,16 +48,22 @@ export function setFighter(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprit
   sprite.anims.stop();
   sprite.setData("footX", a.footX).setData("footW", a.footW).setData("bodyW", a.bodyW).setTexture(keyOf(speciesId), 0)
     .setOrigin(0.5, a.feet / a.h)
-    .setScale(Math.max(1, Math.round(k * a.px)) / SCREEN_K);
+    .setScale(Math.max(1, Math.min(Math.round(k * a.px), Math.floor((MAX_FIGHTER_H * SCREEN_K) / a.bodyH))) / SCREEN_K);
 }
 
 /** The Ranger lets arrows fly instead of running up to the enemy. */
 export const shootsFromAfar = (speciesId: number) => speciesId === 1;
 
-/** Puts [shadow] under a standing fighter's feet. */
+/** Fits [shadow] to the feet of a standing fighter; followShadow() then keeps it there. */
 export function castShadow(shadow: Phaser.GameObjects.Ellipse, sprite: Phaser.GameObjects.Sprite): void {
-  const footX = sprite.getData("footX") as number, footW = sprite.getData("footW") as number;
-  shadow.setPosition(sprite.x + footX * sprite.scaleX * (sprite.flipX ? -1 : 1), sprite.y - 2).setSize(footW * sprite.scaleX + 22, 14);
+  shadow.setY(sprite.y - 2).setSize((sprite.getData("footW") as number) * sprite.scaleX + 22, 14);
+  followShadow(shadow, sprite);
+}
+
+/** Moves the shadow along with its fighter, and fades it with them. Call every frame. */
+export function followShadow(shadow: Phaser.GameObjects.Ellipse, sprite: Phaser.GameObjects.Sprite): void {
+  shadow.setX(sprite.x + (sprite.getData("footX") as number) * sprite.scaleX * (sprite.flipX ? -1 : 1))
+    .setAlpha(sprite.visible ? sprite.alpha : 0);
 }
 
 /** Width of the fighter's body on screen in logical px. */

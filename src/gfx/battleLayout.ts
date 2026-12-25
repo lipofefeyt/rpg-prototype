@@ -28,6 +28,9 @@ const hpPanel = (x: number, numbers: boolean) => ({
 export const PLAYER_HP = hpPanel(EDGE, true);
 export const WILD_HP = hpPanel(LOGICAL_W - EDGE - HP_W, false);
 
+/** The tallest a fighter can be without reaching the HP panels. */
+export const MAX_FIGHTER_H = WILD_POS.y - (WILD_HP.y + WILD_HP.h) - 2;
+
 /** The text: `w` when it has the bar to itself, `promptW` when buttons are showing too. */
 const TEXT_W = WIDE ? Math.round(INNER_W * 0.35) : INNER_W;
 const TEXT_ROW_H = 40; // the text's own row, on squarer screens
