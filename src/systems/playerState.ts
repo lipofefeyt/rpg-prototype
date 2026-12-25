@@ -78,6 +78,14 @@ export function equipItem(game: Phaser.Game, creature: BattleCreature, slot: Equ
   return true;
 }
 
+/** Puts everything [creature] wears back in the pack (it is leaving the party). Returns the item ids. */
+export function reclaimGear(game: Phaser.Game, creature: BattleCreature): string[] {
+  const ids = Object.values(creature.equipment ?? {});
+  for (const id of ids) addToInventory(game, id);
+  creature.equipment = {};
+  return ids;
+}
+
 /** One-off world flags (e.g. defeated bosses), kept in the registry and saved. */
 export type Flags = Record<string, boolean>;
 

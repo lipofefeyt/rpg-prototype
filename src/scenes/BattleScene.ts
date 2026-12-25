@@ -13,7 +13,7 @@ import { ITEMS } from "@/data/items";
 import { playSfx } from "@/audio/sound";
 import { playMusic } from "@/audio/music";
 import type { SfxName } from "@/audio/sfx";
-import { MAX_PARTY_SIZE, blackout, setFlag, addGold, addToInventory, getParty, setParty, getInventory, setInventory } from "@/systems/playerState";
+import { MAX_PARTY_SIZE, blackout, setFlag, addGold, addToInventory, getParty, setParty, getInventory, setInventory, reclaimGear } from "@/systems/playerState";
 import { autosave } from "@/systems/saveLoad";
 import type { WorldScene } from "@/scenes/WorldScene";
 import { centerFixedLayout, attachFpsOverlay, SPRITE_SCALE } from "@/config";
@@ -52,7 +52,7 @@ export interface BattleInitData {
   zoneId: string;
 }
 
-type BattleState = "menu" | "move-select" | "item-select" | "party-select" | "party-select-forced";
+type BattleState = "menu" | "move-select" | "item-select" | "party-select" | "party-select-forced" | "release-select";
 
 /** A battle message, optionally with a sound that plays as it appears. */
 type Line = string | { text: string; sfx: SfxName };
@@ -810,18 +810,56 @@ export class BattleScene extends Phaser.Scene {
         }
         playMusic(this, null);
         this.tweens.add({ targets: charm, y: charm.y - 18, alpha: 0, duration: 450 });
-        if (this.party.length < MAX_PARTY_SIZE) {
-          this.party.push(this.wild);
-          const questMsgs = recordTame(this.game, this.wild.speciesId);
-          this.showMsg({ text: `${this.wild.name} was tamed!`, sfx: "tamed" }, () => this.showSequential(questMsgs, () => this.exitBattle()));
-        } else {
-          // No storage/PC-box system yet (that's a later milestone) - a catch
-          // with a full party is just lost rather than crashing or blocking.
-          const questMsgs = recordTame(this.game, this.wild.speciesId);
-          this.showMsg({ text: `${this.wild.name} was tamed! But your party is full...`, sfx: "tamed" }, () => this.showSequential(questMsgs, () => this.exitBattle()));
-        }
+        const full = this.party.length >= MAX_PARTY_SIZE;
+        if (!full) this.party.push(this.wild);
+        const questMsgs = recordTame(this.game, this.wild.speciesId);
+        this.showMsg({ text: `${this.wild.name} was tamed!`, sfx: "tamed" }, () =>
+          this.showSequential(questMsgs, () => (full ? this.enterReleaseSelect() : this.exitBattle())));
       }),
     );
+  }
+
+  // ── Releasing a monster (party full after taming) ─────────────────────────
+
+  /** Offers everyone but the hero, with the new monster last: always exactly the grid's four cells. */
+  private enterReleaseSelect(cursor = MAX_PARTY_SIZE - 1) {
+    const hero = Math.max(0, this.party.findIndex(c => classOf(c.speciesId) !== "beast"));
+    const choices = [...this.party.filter((_, i) => i !== hero), this.wild];
+    this.state = "release-select";
+    this.cursor = cursor;
+    this.msgText.setText("Your party is full. Who will you release?");
+    this.showGrid(choices.map(c => ({
+      label: c.name,
+      sublabel: c === this.wild ? `Lv.${c.level} (new)` : `Lv.${c.level} HP ${c.currentHp}/${c.maxHp}`,
+      enabled: true,
+    })), (i) => this.confirmRelease(choices[i], i), null);
+  }
+
+  private confirmRelease(leaving: BattleCreature, cell: number) {
+    const goBack = () => this.enterReleaseSelect(cell);
+    // GO BACK takes the cell that was just tapped, so a double tap can't release anyone.
+    const releaseCell = cell ^ 1;
+    const entries: GridEntry[] = [];
+    entries[cell] = { label: "GO BACK", sublabel: "", enabled: true };
+    entries[releaseCell] = { label: "RELEASE", sublabel: "", enabled: true };
+    this.cursor = cell;
+    this.msgText.setText(`Release ${leaving.name} (Lv.${leaving.level})? It won't come back.`);
+    this.showGrid(entries, (i) => {
+      if (i === cell) goBack();
+      else if (i === releaseCell) this.release(leaving);
+    }, goBack);
+  }
+
+  private release(leaving: BattleCreature) {
+    this.hideGrid();
+    const lines: Line[] = [`${leaving.name} returns to the wild.`];
+    if (leaving !== this.wild) {
+      const gear = reclaimGear(this.game, leaving).map(id => EQUIPMENT[id]?.name ?? id);
+      if (gear.length) lines.push(`You put its ${gear.join(" and ")} back in your pack.`);
+      this.party = [...this.party.filter(c => c !== leaving), this.wild];
+      lines.push(`${this.wild.name} joined your party!`);
+    }
+    this.showSequential(lines, () => this.exitBattle());
   }
 
   // ── HP updates ────────────────────────────────────────────────────────────
