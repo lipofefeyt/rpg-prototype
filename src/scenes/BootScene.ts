@@ -1,11 +1,10 @@
 import Phaser from "phaser";
 import { genCreatureSprites } from "@/gfx/creatureSprites";
-import { genCharacterSheets } from "@/gfx/characterSheets";
 
 // Tileset — 32×48 texture, 2 cols × 3 rows of 16×16 tiles
 //   0: grass  1: tree  2: path  3: water  4: tall-grass  5: cave-floor
 //
-// Character spritesheets are built in gfx/characterSheets.ts: 3 frames x 4 directions,
+// Character spritesheets are built by the overworld as needed (gfx/characterSheets.ts): 3 frames x 4 directions,
 //   col 0=idle  col 1=walkA  col 2=walkB;  row 0=down  row 1=up  row 2=left  row 3=right
 //   frame index = row*3 + col  (DOWN-idle=0 ... RIGHT-walkB=11)
 
@@ -16,7 +15,6 @@ export class BootScene extends Phaser.Scene {
 
   create() {
     this.genTileset();
-    genCharacterSheets(this); // player + NPC walk cycles (src/gfx/pixelart/characters.ts)
     genCreatureSprites(this);
     this.scene.start("PreloadScene");
   }
