@@ -17,7 +17,7 @@ import { isSoundOn, playSfx, setSoundOn } from "@/audio/sound";
 import { isMusicOn, setMusicOn } from "@/audio/music";
 import { isVibrationOn, setVibrationOn, vibrate } from "@/systems/haptics";
 import type { SfxName } from "@/audio/sfx";
-import { centerFixedLayout } from "@/config";
+import { LOGICAL_H, LOGICAL_W, SCREEN_K, SIDE_INSET, applyScreenScale } from "@/config";
 
 /**
  * Pause menu (Equipment / Pack) and the merchant's shop, as one list-driven scene.
@@ -25,14 +25,35 @@ import { centerFixedLayout } from "@/config";
  *
  * Each screen is a factory returning rows + an info panel, re-evaluated on every
  * render so it always reflects current gold / inventory / stats. Works with keyboard
- * (arrows, Z, X) and touch (tap a row, BACK, and the scroll arrows).
+ * (arrows, Z, X) and touch (tap a row, drag a long list, BACK).
  */
 
-const W = 480, H = 320;
+const W = LOGICAL_W, H = LOGICAL_H;
 /** Panel colour: the old 0.9-alpha fill pre-blended over the opaque scene background (see gfx/panel.ts for how panels are drawn). */
 const PANEL_FILL = 0x0b0f2e;
-const ROW_H = 24, VISIBLE = 9, LIST_X = 8, LIST_Y = 34, LIST_W = 274;
-const INFO_X = 290, INFO_W = 182;
+const GAP = 8, PAD = 5;
+const HEAD_H = 38, FOOT_H = 54;
+const LIST_X = SIDE_INSET, LIST_Y = HEAD_H, LIST_W = Math.round((W - SIDE_INSET * 2) * 0.58);
+const PANEL_H = H - HEAD_H - FOOT_H;
+/** Rows a thumb can hit, but always at least the seven of the pause menu. */
+const ROW_H = Math.min(36, Math.floor((PANEL_H - PAD * 2) / 7));
+const VISIBLE = Math.floor((PANEL_H - PAD * 2) / ROW_H);
+const ROW_PAD = 12;
+const INFO_X = LIST_X + LIST_W + GAP, INFO_W = W - SIDE_INSET - INFO_X;
+const BACK = { w: 116, h: 38, x: W - SIDE_INSET - 116, y: H - 8 - 38 };
+const DRAG_SLOP = 8; // a finger moving less than this is still a tap
+
+/** Font sizes that keep the pixel font sharp (see gfx/crispText.ts): about 16 logical px, and the next step down. */
+const FONT_STEP = Math.max(2, Math.round(SCREEN_K));
+const BODY_SIZE = (16 * FONT_STEP) / SCREEN_K, SMALL_SIZE = (16 * Math.max(2, FONT_STEP - 1)) / SCREEN_K;
+
+// Each of these redraws the text even if nothing changes, and a screen has a lot of it.
+const setSize = (t: Phaser.GameObjects.Text, size: number) => {
+  if (Math.abs(parseFloat(String(t.style.fontSize)) - size) > 0.01) t.setFontSize(size);
+};
+const setColor = (t: Phaser.GameObjects.Text, color: string) => {
+  if (t.style.color !== color) t.setColor(color);
+};
 
 interface Row { label: string; sub?: string; enabled?: boolean; act?: () => void; sfx?: SfxName /* default "select" */ }
 interface Screen {
@@ -62,12 +83,10 @@ export class MenuScene extends Phaser.Scene {
   private goldText!: Phaser.GameObjects.Text;
   private infoText!: Phaser.GameObjects.Text;
   private footText!: Phaser.GameObjects.Text;
-  private upArrow!: Phaser.GameObjects.Text;
-  private downArrow!: Phaser.GameObjects.Text;
   private labels: Phaser.GameObjects.Text[] = [];
   private subs: Phaser.GameObjects.Text[] = [];
-  private zones: Phaser.GameObjects.Zone[] = [];
-  private zoneRow: number[] = []; // list index each zone currently represents
+  /** The finger on the list: where it came down and the list's scroll then. */
+  private press: { y: number; row: number; scroll: number; dragged: boolean } | null = null;
   private keys!: Record<"up" | "down" | "ok" | "back" | "esc" | "m", Phaser.Input.Keyboard.Key>;
 
   constructor() { super({ key: "MenuScene" }); }
@@ -78,49 +97,36 @@ export class MenuScene extends Phaser.Scene {
     this.stack = [];
     this.flash = "";
     this.busy = false;
-    this.labels = []; this.subs = []; this.zones = []; this.zoneRow = [];
+    this.labels = []; this.subs = []; this.press = null;
     this.readyAt = this.time.now + 220; // ignore the key press that opened us
 
-    centerFixedLayout(this, 0x08091a);
-    this.add.rectangle(-1000, 0, W + 2000, H, 0x08091a).setOrigin(0);
+    applyScreenScale(this).setBackgroundColor(0x08091a);
+    this.add.rectangle(0, 0, W, H, 0x08091a).setOrigin(0);
     this.gfx = this.add.graphics();
     const mono = (size: number, color: string) => ({ fontSize: `${size}px`, color, fontFamily: "monospace" });
 
-    this.titleText = this.add.text(12, 8, "", { ...mono(13, "#ddeeff"), fontStyle: "bold" });
-    this.goldText = this.add.text(W - 12, 9, "", mono(12, "#ffdd66")).setOrigin(1, 0);
+    this.titleText = this.add.text(SIDE_INSET + 2, HEAD_H / 2, "", mono(18, "#ddeeff")).setOrigin(0, 0.5);
+    this.goldText = this.add.text(W - SIDE_INSET - 2, HEAD_H / 2, "", mono(13, "#ffdd66")).setOrigin(1, 0.5);
 
     for (let i = 0; i < VISIBLE; i++) {
-      const y = LIST_Y + 4 + i * ROW_H;
-      this.labels.push(this.add.text(LIST_X + 10, y + 5, "", mono(11, "#e8eeff")));
-      this.subs.push(this.add.text(LIST_X + LIST_W - 8, y + 6, "", mono(9, "#aabbcc")).setOrigin(1, 0));
-      this.zoneRow.push(-1);
-      const zone = this.add.zone(LIST_X, y, LIST_W, ROW_H).setOrigin(0).setInteractive();
-      zone.on("pointerdown", () => {
-        const idx = this.zoneRow[i];
-        if (idx >= 0) { this.top().cursor = idx; this.activate(); }
-      });
-      this.zones.push(zone);
+      const y = LIST_Y + PAD + (i + 0.5) * ROW_H - 1;
+      this.labels.push(this.add.text(LIST_X + ROW_PAD, y, "", mono(13, "#e8eeff")).setOrigin(0, 0.5));
+      this.subs.push(this.add.text(0, y, "", mono(13, "#aabbcc")).setOrigin(1, 0.5));
     }
 
-    this.infoText = this.add.text(INFO_X + 8, LIST_Y + 8, "", {
-      ...mono(10, "#c8d4f4"), wordWrap: { width: INFO_W - 16 }, lineSpacing: 3,
+    this.infoText = this.add.text(INFO_X + 10, LIST_Y + 10, "", {
+      ...mono(13, "#c8d4f4"), wordWrap: { width: INFO_W - 20 }, lineSpacing: 3,
     });
-    this.footText = this.add.text(12, 268, "", { ...mono(11, "#ffdd88"), wordWrap: { width: W - 24 } });
+    this.footText = this.add.text(SIDE_INSET + 2, H - FOOT_H / 2, "", {
+      ...mono(13, "#ffdd88"), wordWrap: { width: BACK.x - SIDE_INSET - GAP * 2 },
+    }).setOrigin(0, 0.5);
 
-    // Scroll arrows + BACK for touch players.
-    const arrow = (x: number, y: number, ch: string, dy: number) => {
-      const t = this.add.text(x, y, ch, mono(14, "#6688cc")).setOrigin(0.5).setInteractive();
-      t.on("pointerdown", () => this.move(dy));
-      return t;
-    };
-    this.upArrow = arrow(LIST_X + LIST_W - 12, LIST_Y + 12, "▲", -1);
-    this.downArrow = arrow(LIST_X + LIST_W - 12, LIST_Y + 222 - 12, "▼", 1);
+    this.add.rectangle(BACK.x + BACK.w / 2, BACK.y + BACK.h / 2, BACK.w, BACK.h, 0x0d1a3a).setStrokeStyle(1.5, 0x4488ff);
+    this.add.text(BACK.x + BACK.w / 2, BACK.y + BACK.h / 2, "BACK", mono(13, "#aaccff")).setOrigin(0.5);
 
-    const back = this.add.rectangle(W - 12 - 40, H - 22, 80, 26, 0x0d1a3a)
-      .setStrokeStyle(1.5, 0x4488ff).setInteractive();
-    back.on("pointerdown", () => this.back());
-    this.add.text(W - 12 - 40, H - 22, "BACK", mono(11, "#aaccff")).setOrigin(0.5);
-    this.add.text(12, H - 18, "↑↓ Move   Z Select   X Back", mono(9, "#3a4668"));
+    this.input.on("pointerdown", this.onDown, this);
+    this.input.on("pointermove", this.onMove, this);
+    this.input.on("pointerup", this.onUp, this);
 
     const KC = Phaser.Input.Keyboard.KeyCodes;
     const kb = this.input.keyboard!;
@@ -141,6 +147,40 @@ export class MenuScene extends Phaser.Scene {
     else if (JD(this.keys.down)) this.move(1);
     else if (JD(this.keys.ok)) this.activate();
     else if (JD(this.keys.back) || JD(this.keys.esc) || JD(this.keys.m)) this.back();
+  }
+
+  // ── Touch ───────────────────────────────────────────────────────────────────
+
+  private onDown(p: Phaser.Input.Pointer) {
+    if (this.busy) return;
+    const x = p.x / SCREEN_K, y = p.y / SCREEN_K;
+    if (x >= BACK.x - GAP && y >= BACK.y - GAP) { this.back(); return; }
+    if (x < LIST_X || x > LIST_X + LIST_W || y < LIST_Y || y > LIST_Y + PANEL_H) return;
+    const f = this.top();
+    const row = f.scroll + Phaser.Math.Clamp(Math.floor((y - LIST_Y - PAD) / ROW_H), 0, VISIBLE - 1);
+    this.press = { y, row, scroll: f.scroll, dragged: false };
+  }
+
+  private onMove(p: Phaser.Input.Pointer) {
+    if (!this.press || !p.isDown || this.busy) return;
+    const dy = p.y / SCREEN_K - this.press.y;
+    if (Math.abs(dy) > DRAG_SLOP) this.press.dragged = true;
+    if (!this.press.dragged) return;
+    const f = this.top(), last = Math.max(0, f.make().rows.length - VISIBLE);
+    const scroll = Phaser.Math.Clamp(this.press.scroll - Math.round(dy / ROW_H), 0, last);
+    if (scroll === f.scroll) return;
+    f.scroll = scroll;
+    f.cursor = Phaser.Math.Clamp(f.cursor, scroll, scroll + VISIBLE - 1);
+    this.render();
+  }
+
+  /** A row is chosen on letting go, so that a finger dragging the list doesn't buy or sell anything. */
+  private onUp() {
+    const press = this.press;
+    this.press = null;
+    if (!press || press.dragged || this.busy || press.row >= this.top().make().rows.length) return;
+    this.top().cursor = press.row;
+    this.activate();
   }
 
   // ── Navigation ──────────────────────────────────────────────────────────────
@@ -207,32 +247,46 @@ export class MenuScene extends Phaser.Scene {
     const g = this.gfx;
     g.clear();
     for (const [px, pw] of [[LIST_X, LIST_W], [INFO_X, INFO_W]] as [number, number][]) {
-      drawPanel(g, px, LIST_Y, pw, 222, { cut: 3, fill: PANEL_FILL, fillAlpha: 1, border: 0x24389a, borderWidth: 1.5 });
+      drawPanel(g, px, LIST_Y, pw, PANEL_H, { cut: 3, fill: PANEL_FILL, fillAlpha: 1, border: 0x24389a, borderWidth: 1.5 });
+    }
+
+    const scrolls = n > VISIBLE;
+    const rowW = LIST_W - PAD * 2 - (scrolls ? 9 : 0);
+    if (scrolls) {
+      const x = LIST_X + LIST_W - PAD - 6, y = LIST_Y + PAD + 2, h = PANEL_H - PAD * 2 - 4;
+      g.fillStyle(0x1a2450).fillRect(x, y, 4, h);
+      g.fillStyle(0x5a98ff).fillRect(x, y + (h * f.scroll) / n, 4, (h * VISIBLE) / n);
     }
 
     for (let i = 0; i < VISIBLE; i++) {
       const idx = f.scroll + i;
       const row = screen.rows[idx];
-      this.zoneRow[i] = row ? idx : -1;
       this.labels[i].setVisible(!!row);
       this.subs[i].setVisible(!!row);
-      if (!row) { this.zones[i].disableInteractive(); continue; }
-      this.zones[i].setInteractive();
+      if (!row) continue;
 
-      const y = LIST_Y + 4 + i * ROW_H;
+      const y = LIST_Y + PAD + i * ROW_H;
       const sel = idx === f.cursor;
       if (sel) {
-        drawPanel(g, LIST_X + 4, y, LIST_W - 8, ROW_H - 2, { cut: 2, fill: 0x1a3a7a, fillAlpha: 1, border: 0x5a98ff, borderWidth: 1.5, shadow: false });
+        drawPanel(g, LIST_X + PAD, y, rowW, ROW_H - 2, { cut: 2, fill: 0x1a3a7a, fillAlpha: 1, border: 0x5a98ff, borderWidth: 1.5, shadow: false });
       }
       const on = row.enabled !== false;
-      this.labels[i].setText(row.label).setColor(on ? "#e8eeff" : "#5a6482");
-      this.subs[i].setText(row.sub ?? "").setColor(on ? "#aabbcc" : "#4a5472");
+      setColor(this.labels[i].setText(row.label), on ? "#e8eeff" : sel ? "#8d9cc4" : "#5a6482");
+      const sub = this.subs[i];
+      setSize(sub, BODY_SIZE);
+      setColor(sub.setText(row.sub ?? "").setX(LIST_X + PAD + rowW - 8), on ? "#aabbcc" : sel ? "#7d8cb4" : "#4a5472");
+      const room = rowW - this.labels[i].width - ROW_PAD * 2;
+      if (sub.width > room) setSize(sub, SMALL_SIZE);
+      for (let n = sub.text.length - 1; sub.width > room && n > 0; n--) sub.setText(`${row.sub!.slice(0, n).trimEnd()}…`);
     }
 
-    this.upArrow.setVisible(f.scroll > 0);
-    this.downArrow.setVisible(f.scroll + VISIBLE < n);
-    this.infoText.setText(screen.info(n ? f.cursor : -1).join("\n"));
-    this.footText.setText(this.flash);
+    setSize(this.infoText, BODY_SIZE);
+    const info = screen.info(n ? f.cursor : -1), tooTall = () => this.infoText.height > PANEL_H - 16;
+    this.infoText.setText(info.join("\n"));
+    if (tooTall()) setSize(this.infoText, SMALL_SIZE);
+    if (tooTall()) this.infoText.setText(info.filter(Boolean).join("\n")); // no room for blank lines
+    const keysHint = this.sys.game.device.input.touch ? "" : "Arrows: move   Z: select   X: back";
+    setColor(this.footText.setText(this.flash || keysHint), this.flash ? "#ffdd88" : "#4a5a88");
   }
 
   // ── Shared helpers ──────────────────────────────────────────────────────────

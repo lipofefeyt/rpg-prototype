@@ -1,12 +1,12 @@
 import Phaser from "phaser";
 import { drawPanel } from "@/gfx/panel";
 import { playSfx } from "@/audio/sound";
-import { BASE_WIDTH, SAFE_INSET_X, LOGICAL_W, LOGICAL_H } from "@/config";
+import { LOGICAL_W, LOGICAL_H, SIDE_INSET } from "@/config";
 
-const PAD           = 10;
-const BOX_H         = 74;
+const PAD           = 13;
+const BOX_H         = 84; // three lines
 const MARGIN        = 8;
-const SPEAKER_H     = 20;
+const SPEAKER_H     = 26;
 const SPEAKER_GAP   = 3;
 const CHAR_DELAY_MS = 26;
 
@@ -17,6 +17,7 @@ export class DialogueBox {
   private readonly arrow: Phaser.GameObjects.Text;
   private readonly speakerPanel: Phaser.GameObjects.Graphics;
   private readonly speakerLabel: Phaser.GameObjects.Text;
+  private readonly speakerY: number;
 
   private pages: string[] = [];
   private pageIndex = 0;
@@ -30,37 +31,33 @@ export class DialogueBox {
     this.scene = scene;
     const W    = LOGICAL_W;
     const H    = LOGICAL_H;
-    const side = W > BASE_WIDTH ? SAFE_INSET_X : MARGIN; // keep clear of the camera cutout on wide screens
-    const boxW = W - side * 2;
-    const boxX = side;
+    const boxW = W - SIDE_INSET * 2;
+    const boxX = SIDE_INSET;
     const boxY = H - BOX_H - MARGIN;
 
     // ── Speaker name panel ───────────────────────────────────────────────────
-    const spY = boxY - SPEAKER_H - SPEAKER_GAP;
+    this.speakerY = boxY - SPEAKER_H - SPEAKER_GAP;
     this.speakerPanel = scene.add.graphics();
-    drawPanel(this.speakerPanel, boxX, spY, 90, SPEAKER_H, { cut: 2, fill: 0x08081a, fillAlpha: 0.96, border: 0x4a7ee0 });
-
-    this.speakerLabel = scene.add.text(boxX + 7, spY + 4, "", {
-      fontSize: "10px",
+    this.speakerLabel = scene.add.text(boxX + PAD, this.speakerY + SPEAKER_H / 2, "", {
+      fontSize: "13px",
       color: "#aaccff",
       fontFamily: "monospace",
-      fontStyle: "bold",
-    });
+    }).setOrigin(0, 0.5);
 
     // ── Main dialogue panel ──────────────────────────────────────────────────
     this.panel = scene.add.graphics();
     drawPanel(this.panel, boxX, boxY, boxW, BOX_H, { cut: 2, fill: 0x08081a, fillAlpha: 0.95, border: 0x4a7ee0 });
 
     this.textObj = scene.add.text(boxX + PAD, boxY + PAD, "", {
-      fontSize: "11px",
+      fontSize: "13px",
       color: "#e8eeff",
       fontFamily: "monospace",
-      wordWrap: { width: boxW - PAD * 2 - 12 },
-      lineSpacing: 5,
+      wordWrap: { width: boxW - PAD * 2 - 16 },
+      lineSpacing: 4,
     });
 
-    this.arrow = scene.add.text(boxX + boxW - 14, boxY + BOX_H - 14, "▼", {
-      fontSize: "9px",
+    this.arrow = scene.add.text(boxX + boxW - 22, boxY + BOX_H - 24, "▼", {
+      fontSize: "13px",
       color: "#88aaff",
       fontFamily: "monospace",
     }).setVisible(false);
@@ -79,6 +76,9 @@ export class DialogueBox {
     this.pageIndex = 0;
     this.hasSpeaker = !!speaker;
     this.speakerLabel.setText(speaker ?? "");
+    this.speakerPanel.clear();
+    drawPanel(this.speakerPanel, SIDE_INSET, this.speakerY, this.speakerLabel.width + PAD * 2, SPEAKER_H,
+      { cut: 2, fill: 0x08081a, fillAlpha: 0.96, border: 0x4a7ee0 });
     this.setVisible(true);
     this.typePage(pages[0]);
   }
@@ -106,7 +106,9 @@ export class DialogueBox {
 
   // ── Private ─────────────────────────────────────────────────────────────────
 
-  private typePage(text: string): void {
+  private typePage(page: string): void {
+    // Wrap the whole page first: otherwise a word starts on one line and jumps to the next as it is typed.
+    const text = this.textObj.getWrappedText(page).join("\n");
     this.fullText = text;
     this.isTyping = true;
     this.textObj.setText("");
