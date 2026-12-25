@@ -91,12 +91,20 @@ export function calcDamage(
   const atkStat = (physical ? atk.atk : atk.spAtk) * stageMult(atkStages.attack);
   const defStat = (physical ? def.def : def.spDef) * stageMult(defStages.defense);
   const base    = Math.floor(Math.floor((2 * atk.level / 5 + 2) * move.power * atkStat / defStat / 50) + 2);
-  const stab    = atk.types.includes(move.type) ? 1.5 : 1;
-  const typeEff = getTotalEffect(move.type, def.types);
+  const stab    = !move.typeless && atk.types.includes(move.type) ? 1.5 : 1;
+  const typeEff = move.typeless ? 1 : getTotalEffect(move.type, def.types);
   const isCrit  = rng() < 0.0625;
   const rnd     = (Math.floor(rng() * 16) + 85) / 100;
   const damage  = Math.max(1, Math.floor(base * stab * typeEff * (isCrit ? 2 : 1) * rnd));
   return { damage, effectiveness: typeEff, isCrit };
+}
+
+/**
+ * Chance (0..1) to escape a wild fight: 75% at equal speed, better when faster and worse when
+ * slower, and each failed try in the same battle adds 15%.
+ */
+export function fleeChance(speed: number, enemySpeed: number, failedTries: number): number {
+  return Math.min(0.95, Math.max(0.3, 0.75 * speed / Math.max(1, enemySpeed)) + 0.15 * failedTries);
 }
 
 /** Wild monsters pick at random; bosses usually pick their best-scoring damaging move. */

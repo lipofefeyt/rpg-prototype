@@ -5,9 +5,9 @@ import { recordBoss, recordDefeat, recordTame } from "@/systems/quests";
 import { BOSSES, bossFlag, type BossDef } from "@/data/bosses";
 import { EQUIPMENT, canEquip, classOf, goldReward, rollGearDrop } from "@/data/equipment";
 import { makeBoss, makeBattleCreature, gainExp, SPECIES, type BattleCreature, type StatusCondition } from "@/data/creatures";
-import { MOVES, type MoveDef } from "@/data/moves";
+import { FALLBACK_MOVE, MOVES, type MoveDef } from "@/data/moves";
 import {
-  CONDITION_MOVES, STAGE_MOVES, applyStageEffect, calcDamage, newStages, pickEnemyMove, rollHit, type Stages,
+  CONDITION_MOVES, STAGE_MOVES, applyStageEffect, calcDamage, fleeChance, newStages, pickEnemyMove, rollHit, type Stages,
 } from "@/systems/battleRules";
 import { ITEMS } from "@/data/items";
 import { MAX_PARTY_SIZE, blackout, setFlag, addGold, addToInventory, getParty, setParty, getInventory, setInventory } from "@/systems/playerState";
@@ -72,6 +72,7 @@ export class BattleScene extends Phaser.Scene {
   private wild!: BattleCreature;
   private boss?: BossDef;
   private enraged = false;
+  private failedFlees = 0;
   // Temporary stat changes; the player's side resets whenever a different fighter steps in.
   private wildStages: Stages = newStages();
   private pcStages: Stages = newStages();
@@ -131,6 +132,7 @@ export class BattleScene extends Phaser.Scene {
     const { wildSpeciesId, wildLevel, zoneId, bossId } = this.battleInit;
     this.boss = bossId ? BOSSES[bossId] : undefined;
     this.enraged = false;
+    this.failedFlees = 0;
     this.wildStages = newStages();
     this.pcStages = newStages();
     this.wild = this.boss ? makeBoss(this.boss) : makeBattleCreature(wildSpeciesId, wildLevel);
@@ -331,7 +333,12 @@ export class BattleScene extends Phaser.Scene {
       case 3:
         this.hideActionButtons();
         if (this.boss) { this.showMsg(`There is no escape from the ${this.wild.name}!`, () => this.enterMenu()); break; }
-        this.showMsg("Got away safely!", () => this.exitBattle());
+        if (Math.random() < fleeChance(this.pc.speed, this.wild.speed, this.failedFlees)) {
+          this.showMsg("Got away safely!", () => this.exitBattle());
+        } else {
+          this.failedFlees++;
+          this.showMsg("Couldn't get away!", () => this.spendTurn());
+        }
         break;
     }
   }
@@ -392,6 +399,12 @@ export class BattleScene extends Phaser.Scene {
   // ── Move select ───────────────────────────────────────────────────────────
 
   private enterMoveSelect() {
+    if (this.pc.moves.every(m => m.pp <= 0)) {
+      // Nothing left to pick: a weak attack that needs no PP, so a fight can always be finished.
+      this.hideActionButtons();
+      this.showMsg(`${this.pc.name} has no PP left!`, () => this.executeTurn(FALLBACK_MOVE));
+      return;
+    }
     this.state = "move-select";
     this.cursor = 0;
     this.msgText.setText("Choose a move:");
@@ -415,7 +428,8 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
     this.hideGrid();
-    this.executeTurn(i);
+    slot.pp--;
+    this.executeTurn(slot.moveId);
   }
 
   // ── Item select ───────────────────────────────────────────────────────────
@@ -503,17 +517,15 @@ export class BattleScene extends Phaser.Scene {
 
   // ── Turn execution ────────────────────────────────────────────────────────
 
-  private executeTurn(playerMoveIdx: number) {
-    const pSlot = this.pc.moves[playerMoveIdx];
+  private executeTurn(moveId: string) {
     const eSlot = pickEnemyMove(this.wild, this.pc, !!this.boss);
-    pSlot.pp = Math.max(0, pSlot.pp - 1);
 
-    const pPrio = MOVES[pSlot.moveId]?.priority ?? 0;
+    const pPrio = MOVES[moveId]?.priority ?? 0;
     const ePrio = MOVES[eSlot.moveId]?.priority ?? 0;
     const playerFirst = pPrio > ePrio || (pPrio === ePrio && this.pc.speed >= this.wild.speed);
 
     const doPlayerAction = (next: () => void) =>
-      this.takeTurn(this.pc, this.wild, this.wildSprite, pSlot.moveId, () => {
+      this.takeTurn(this.pc, this.wild, this.wildSprite, moveId, () => {
         this.updateWildHp();
         if (this.wild.currentHp <= 0) { this.onWildFaint(); return; }
         this.checkEnrage(next);

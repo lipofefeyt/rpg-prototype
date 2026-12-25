@@ -11,9 +11,14 @@ export interface MoveDef {
   accuracy: number; // 0-100
   pp: number;
   priority: number; // usually 0
+  typeless?: boolean; // ignores type matchups and same-type bonus
 }
 
+/** Used when a fighter has no PP left at all; not learnable. */
+export const FALLBACK_MOVE = "desperate_blow";
+
 export const MOVES: Record<string, MoveDef> = {
+  desperate_blow: { id: "desperate_blow", name: "Desperate Blow", type: "normal", category: "physical", power: 30, accuracy: 100, pp: 1, priority: 0, typeless: true },
   // Normal
   tackle:        { id: "tackle",        name: "Charge",        type: "normal",   category: "physical", power: 40,  accuracy: 100, pp: 35, priority: 0 },
   scratch:       { id: "scratch",       name: "Slash",       type: "normal",   category: "physical", power: 40,  accuracy: 100, pp: 35, priority: 0 },
