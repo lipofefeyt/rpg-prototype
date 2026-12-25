@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { playSfx } from "@/audio/sound";
 import { drawPanel } from "@/gfx/panel";
 import { BASE_WIDTH, GAME_HEIGHT, ART_GALLERY, centerFixedLayout, attachFpsOverlay } from "@/config";
 import { applySaveToRegistry, type SaveData } from "@/systems/saveLoad";
@@ -124,8 +125,8 @@ export class TitleScene extends Phaser.Scene {
     if (!this.canInput || this.leaving) return;
     const JD = Phaser.Input.Keyboard.JustDown;
     const n = this.options.length;
-    if (JD(this.upKey))   { this.selected = (this.selected + n - 1) % n; this.redraw(); }
-    if (JD(this.downKey)) { this.selected = (this.selected + 1) % n; this.redraw(); }
+    if (JD(this.upKey))   { this.selected = (this.selected + n - 1) % n; this.redraw(); playSfx(this, "move"); }
+    if (JD(this.downKey)) { this.selected = (this.selected + 1) % n; this.redraw(); playSfx(this, "move"); }
     if (this.keys.some(k => JD(k))) this.options[this.selected].action();
   }
 
@@ -146,6 +147,7 @@ export class TitleScene extends Phaser.Scene {
   private go(next: "WorldScene" | "StarterScene", save?: SaveData): void {
     if (this.leaving) return;
     this.leaving = true;
+    playSfx(this, "select");
     if (save) {
       this.game.registry.set("resumeState", applySaveToRegistry(this.game, save));
     }

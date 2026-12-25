@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { playSfx } from "@/audio/sound";
 import { makeBattleCreature } from "@/data/creatures";
 import type { CreatureType } from "@/types";
 import { TYPE_LABELS } from "@/data/typeLabels";
@@ -219,6 +220,7 @@ export class StarterScene extends Phaser.Scene {
 
   private step(dir: 1 | -1): void {
     this.selected = (this.selected + dir + 3) % 3;
+    playSfx(this, "move");
     this.refreshDisplay();
   }
 
@@ -233,7 +235,7 @@ export class StarterScene extends Phaser.Scene {
     for (let i = 0; i < 3; i++) {
       if (!inRect(SPR_X[i] - HL_W / 2, HL_TOP, HL_W, HL_H)) continue;
       if (i === this.selected) this.confirm();
-      else { this.selected = i; this.refreshDisplay(); }
+      else { this.selected = i; playSfx(this, "move"); this.refreshDisplay(); }
       return;
     }
   }
@@ -286,6 +288,7 @@ export class StarterScene extends Phaser.Scene {
 
   private confirm(): void {
     this.confirmed = true;
+    playSfx(this, "questDone");
     const starter  = STARTERS[this.selected];
     this.game.registry.set("starterSpeciesId", starter.speciesId);
     const hero = makeBattleCreature(starter.speciesId, 5);

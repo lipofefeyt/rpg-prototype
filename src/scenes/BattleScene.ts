@@ -10,6 +10,8 @@ import {
   CONDITION_MOVES, STAGE_MOVES, applyStageEffect, calcDamage, fleeChance, newStages, pickEnemyMove, rollHit, type Stages,
 } from "@/systems/battleRules";
 import { ITEMS } from "@/data/items";
+import { playSfx } from "@/audio/sound";
+import type { SfxName } from "@/audio/sfx";
 import { MAX_PARTY_SIZE, blackout, setFlag, addGold, addToInventory, getParty, setParty, getInventory, setInventory } from "@/systems/playerState";
 import { autosave } from "@/systems/saveLoad";
 import type { WorldScene } from "@/scenes/WorldScene";
@@ -50,6 +52,9 @@ export interface BattleInitData {
 }
 
 type BattleState = "menu" | "move-select" | "item-select" | "party-select" | "party-select-forced";
+
+/** A battle message, optionally with a sound that plays as it appears. */
+type Line = string | { text: string; sfx: SfxName };
 
 /** One slot in the generic 2x2 selectable button grid (moves / items / party). */
 interface GridEntry {
@@ -232,7 +237,7 @@ export class BattleScene extends Phaser.Scene {
 
     // Intro
     this.hideActionButtons();
-    this.showMsg(this.boss ? this.boss.intro : `A wild ${this.wild.name} lunges at you!`, () =>
+    this.showMsg(this.boss ? { text: this.boss.intro, sfx: "roar" } : `A wild ${this.wild.name} lunges at you!`, () =>
       this.showMsg(`Forward, ${this.pc.name}!`, () => this.enterMenu()),
     );
   }
@@ -288,7 +293,9 @@ export class BattleScene extends Phaser.Scene {
 
   // ── Message system ────────────────────────────────────────────────────────
 
-  private showMsg(text: string, onDone?: () => void) {
+  private showMsg(line: Line, onDone?: () => void) {
+    const text = typeof line === "string" ? line : line.text;
+    if (typeof line !== "string") playSfx(this, line.sfx);
     this.msgText.setText(text);
     this.msgCallback = onDone ?? null;
     this.msgWaiting = true;
@@ -302,10 +309,20 @@ export class BattleScene extends Phaser.Scene {
   }
 
   /** Shows a sequence of messages one at a time (e.g. level-up + learned-move lines). */
-  private showSequential(msgs: string[], onDone: () => void) {
+  private showSequential(msgs: Line[], onDone: () => void) {
     if (!msgs.length) { onDone(); return; }
     const [first, ...rest] = msgs;
     this.showMsg(first, () => this.showSequential(rest, onDone));
+  }
+
+  /** Level-up lines (the first one chimes), then gold, then everything else, then quest progress. */
+  private rewardLines(levelMsgs: string[], gold: number, spoils: string[], questMsgs: string[]): Line[] {
+    return [
+      ...levelMsgs.map((text, i): Line => (i === 0 ? { text, sfx: "levelUp" } : text)),
+      { text: `Found ${gold} gold!`, sfx: "coin" },
+      ...spoils.map((text): Line => ({ text, sfx: "equip" })),
+      ...questMsgs.map((text): Line => ({ text, sfx: "quest" })),
+    ];
   }
 
   // ── Menu ──────────────────────────────────────────────────────────────────
@@ -320,24 +337,25 @@ export class BattleScene extends Phaser.Scene {
 
   private handleMenuInput() {
     const JD = Phaser.Input.Keyboard.JustDown;
-    if (JD(this.leftKey) || JD(this.rightKey)) { this.cursor ^= 1; this.redrawActionButtons(); }
-    if (JD(this.upKey)   || JD(this.downKey))  { this.cursor ^= 2; this.redrawActionButtons(); }
+    if (JD(this.leftKey) || JD(this.rightKey)) { this.cursor ^= 1; this.redrawActionButtons(); playSfx(this, "move"); }
+    if (JD(this.upKey)   || JD(this.downKey))  { this.cursor ^= 2; this.redrawActionButtons(); playSfx(this, "move"); }
     if (JD(this.zKey)) this.confirmMenu();
   }
 
   private confirmMenu() {
+    playSfx(this, "select");
     switch (this.cursor) {
       case 0: this.enterMoveSelect(); break;
       case 1: this.enterItemSelect(); break;
       case 2: this.enterPartySelect(false); break;
       case 3:
         this.hideActionButtons();
-        if (this.boss) { this.showMsg(`There is no escape from the ${this.wild.name}!`, () => this.enterMenu()); break; }
+        if (this.boss) { this.showMsg({ text: `There is no escape from the ${this.wild.name}!`, sfx: "denied" }, () => this.enterMenu()); break; }
         if (Math.random() < fleeChance(this.pc.speed, this.wild.speed, this.failedFlees)) {
-          this.showMsg("Got away safely!", () => this.exitBattle());
+          this.showMsg({ text: "Got away safely!", sfx: "flee" }, () => this.exitBattle());
         } else {
           this.failedFlees++;
-          this.showMsg("Couldn't get away!", () => this.spendTurn());
+          this.showMsg({ text: "Couldn't get away!", sfx: "denied" }, () => this.spendTurn());
         }
         break;
     }
@@ -347,8 +365,8 @@ export class BattleScene extends Phaser.Scene {
 
   private showGrid(entries: GridEntry[], onConfirm: (index: number) => void, onCancel: (() => void) | null) {
     this.gridEntries = entries;
-    this.onGridConfirm = onConfirm;
-    this.onGridCancel = onCancel;
+    this.onGridConfirm = (i) => { playSfx(this, entries[i]?.enabled ? "select" : "denied"); onConfirm(i); };
+    this.onGridCancel = onCancel && (() => { playSfx(this, "back"); onCancel(); });
     this.gridGfx.setVisible(true);
     this.backBtn.setVisible(!!onCancel);
     this.backLabel.setVisible(!!onCancel);
@@ -390,8 +408,8 @@ export class BattleScene extends Phaser.Scene {
 
   private handleGridInput() {
     const JD = Phaser.Input.Keyboard.JustDown;
-    if (JD(this.leftKey) || JD(this.rightKey)) { this.cursor ^= 1; this.redrawGrid(); }
-    if (JD(this.upKey)   || JD(this.downKey))  { this.cursor ^= 2; this.redrawGrid(); }
+    if (JD(this.leftKey) || JD(this.rightKey)) { this.cursor ^= 1; this.redrawGrid(); playSfx(this, "move"); }
+    if (JD(this.upKey)   || JD(this.downKey))  { this.cursor ^= 2; this.redrawGrid(); playSfx(this, "move"); }
     if (JD(this.xKey) && this.onGridCancel) { this.onGridCancel(); return; }
     if (JD(this.zKey)) this.onGridConfirm?.(this.cursor);
   }
@@ -474,7 +492,7 @@ export class BattleScene extends Phaser.Scene {
     this.consumeItem(id);
     this.pc.currentHp = Math.min(this.pc.maxHp, this.pc.currentHp + (item.healAmount ?? 0));
     this.refreshPcHpPanel();
-    this.showMsg(`${this.pc.name} drinks the draught and recovers!`, () => this.spendTurn());
+    this.showMsg({ text: `${this.pc.name} drinks the draught and recovers!`, sfx: "heal" }, () => this.spendTurn());
   }
 
   private consumeItem(id: string) {
@@ -557,7 +575,7 @@ export class BattleScene extends Phaser.Scene {
     this.enraged = true;
     this.wild.atk = Math.round(this.wild.atk * boss.enrageMult);
     this.wild.spAtk = Math.round(this.wild.spAtk * boss.enrageMult);
-    playBuff(this, this.wildSprite, 0xff3030, () => this.showMsg(boss.enrageMsg, next));
+    playBuff(this, this.wildSprite, 0xff3030, () => this.showMsg({ text: boss.enrageMsg, sfx: "roar" }, next));
   }
 
   /** Applies sleep/freeze/paralysis action-prevention before handing off to doAttack(). */
@@ -610,11 +628,12 @@ export class BattleScene extends Phaser.Scene {
         return;
       }
       if (!rollHit(move, this.stagesOf(attacker))) {
-        this.showMsg(`${attacker.name}'s attack missed!`, onDone);
+        this.showMsg({ text: `${attacker.name}'s attack missed!`, sfx: "miss" }, onDone);
         return;
       }
       const res = calcDamage(attacker, defender, moveId, this.stagesOf(attacker), this.stagesOf(defender));
       defender.currentHp = Math.max(0, defender.currentHp - res.damage);
+      const hitSfx: SfxName = res.isCrit || res.effectiveness >= 2 ? "hitStrong" : res.effectiveness <= 0.5 ? "hitWeak" : "hit";
       const style = move.category === "physical" ? "melee" : "cast";
       // The hit animation is kicked off at impact; the turn continues once both
       // the attacker has settled and the defender's recoil has finished.
@@ -625,6 +644,7 @@ export class BattleScene extends Phaser.Scene {
         else            this.showEffMsg(res.effectiveness, onDone);
       };
       playAttack(this, atkSprite, { dir, style, color, target: defSprite }, () => {
+        playSfx(this, hitSfx);
         playHit(this, defSprite, dir, join);
       }, join);
     });
@@ -639,12 +659,13 @@ export class BattleScene extends Phaser.Scene {
     const stage = STAGE_MOVES[move.id];
     if (!cond && !stage) { this.showMsg("But nothing happened!", onDone); return; }
     if (cond && defender.status) { this.showMsg("But it failed!", onDone); return; }
-    if (stage?.target !== "self" && !rollHit(move, this.stagesOf(attacker))) { this.showMsg("But it missed!", onDone); return; }
+    if (stage?.target !== "self" && !rollHit(move, this.stagesOf(attacker))) { this.showMsg({ text: "But it missed!", sfx: "miss" }, onDone); return; }
     if (cond) {
       defender.status = cond;
-      this.showMsg(STATUS_APPLIED_MSG[cond](defender.name), onDone);
+      this.showMsg({ text: STATUS_APPLIED_MSG[cond](defender.name), sfx: "debuff" }, onDone);
     } else if (stage) {
       const target = stage.target === "self" ? attacker : defender;
+      playSfx(this, stage.target === "self" ? "buff" : "debuff");
       this.showSequential(applyStageEffect(target.name, this.stagesOf(target), stage), onDone);
     }
   }
@@ -677,7 +698,7 @@ export class BattleScene extends Phaser.Scene {
     creature.currentHp = Math.max(0, creature.currentHp - dmg);
     if (isPc) this.refreshPcHpPanel(); else this.updateWildHp();
     const verb = creature.status === "burn" ? "hurt by its burn" : "hurt by poison";
-    this.showMsg(`${creature.name} is ${verb}!`, onDone);
+    this.showMsg({ text: `${creature.name} is ${verb}!`, sfx: "hitWeak" }, onDone);
   }
 
   // ── Fainting ──────────────────────────────────────────────────────────────
@@ -687,7 +708,7 @@ export class BattleScene extends Phaser.Scene {
       this.showMsg(`${this.pc.name} is knocked out!`, () => {
         const hasReserve = this.party.some((c, i) => i !== this.activeIndex && c.currentHp > 0);
         if (hasReserve) this.enterPartySelect(true);
-        else this.showMsg("Your party has fallen!", () => {
+        else this.showMsg({ text: "Your party has fallen!", sfx: "defeat" }, () => {
         const lost = blackout(this.game);
         this.showMsg(
           lost > 0 ? `You come to, healed but ${lost} gold poorer.` : "You come to, healed and ready to try again.",
@@ -705,7 +726,7 @@ export class BattleScene extends Phaser.Scene {
 
   private onBossFaint(boss: BossDef) {
     playFaint(this, this.wildSprite, () => {
-      this.showMsg(boss.defeatMsg, () => {
+      this.showMsg({ text: boss.defeatMsg, sfx: "bossVictory" }, () => {
         const levelMsgs = gainExp(this.pc, boss.rewardExp);
         this.refreshPcHpPanel();
         addGold(this.game, boss.rewardGold);
@@ -720,7 +741,7 @@ export class BattleScene extends Phaser.Scene {
         const questMsgs = recordBoss(this.game, boss.id);
         this.showMsg(`${this.pc.name} gained ${boss.rewardExp} Exp!`, () =>
           this.showSequential(
-            [...levelMsgs, `Found ${boss.rewardGold} gold!`, `Obtained ${EQUIPMENT[gear].name}!`, ...extras.map(id => `Obtained ${EQUIPMENT[id].name}!`), ...questMsgs],
+            this.rewardLines(levelMsgs, boss.rewardGold, [gear, ...extras].map(id => `Obtained ${EQUIPMENT[id].name}!`), questMsgs),
             () => this.exitBattle(),
           ));
       });
@@ -730,7 +751,7 @@ export class BattleScene extends Phaser.Scene {
   private onWildFaint() {
     if (this.boss) { this.onBossFaint(this.boss); return; }
     playFaint(this, this.wildSprite, () => {
-      this.showMsg(`The wild ${this.wild.name} is defeated!`, () => {
+      this.showMsg({ text: `The wild ${this.wild.name} is defeated!`, sfx: "victory" }, () => {
         const sp = SPECIES[this.wild.speciesId];
         const expGain = Math.max(1, Math.floor(sp.baseExp * this.wild.level / 7));
         const levelMsgs = gainExp(this.pc, expGain);
@@ -739,7 +760,7 @@ export class BattleScene extends Phaser.Scene {
         // Spoils: gold always, gear sometimes.
         const gold = goldReward(this.wild.level);
         addGold(this.game, gold);
-        const spoils = [`Found ${gold} gold!`];
+        const spoils: string[] = [];
         const drop = rollGearDrop(this.wild.level, def => this.party.some(c => canEquip(classOf(c.speciesId), def)));
         if (drop) {
           addToInventory(this.game, drop);
@@ -749,7 +770,7 @@ export class BattleScene extends Phaser.Scene {
         const questMsgs = recordDefeat(this.game, this.wild.speciesId);
 
         this.showMsg(`${this.pc.name} gained ${expGain} Exp!`, () =>
-          this.showSequential([...levelMsgs, ...spoils, ...questMsgs], () => this.exitBattle()));
+          this.showSequential(this.rewardLines(levelMsgs, gold, spoils, questMsgs), () => this.exitBattle()));
       });
     });
   }
@@ -778,19 +799,19 @@ export class BattleScene extends Phaser.Scene {
         if (!caught) {
           charm.destroy();
           playSendIn(this, this.wildSprite);
-          this.showMsg(`${this.wild.name} broke free of the charm!`, () => this.spendTurn());
+          this.showMsg({ text: `${this.wild.name} broke free of the charm!`, sfx: "brokeFree" }, () => this.spendTurn());
           return;
         }
         this.tweens.add({ targets: charm, y: charm.y - 18, alpha: 0, duration: 450 });
         if (this.party.length < MAX_PARTY_SIZE) {
           this.party.push(this.wild);
           const questMsgs = recordTame(this.game, this.wild.speciesId);
-          this.showMsg(`${this.wild.name} was tamed!`, () => this.showSequential(questMsgs, () => this.exitBattle()));
+          this.showMsg({ text: `${this.wild.name} was tamed!`, sfx: "tamed" }, () => this.showSequential(questMsgs, () => this.exitBattle()));
         } else {
           // No storage/PC-box system yet (that's a later milestone) - a catch
           // with a full party is just lost rather than crashing or blocking.
           const questMsgs = recordTame(this.game, this.wild.speciesId);
-          this.showMsg(`${this.wild.name} was tamed! But your party is full...`, () => this.showSequential(questMsgs, () => this.exitBattle()));
+          this.showMsg({ text: `${this.wild.name} was tamed! But your party is full...`, sfx: "tamed" }, () => this.showSequential(questMsgs, () => this.exitBattle()));
         }
       }),
     );

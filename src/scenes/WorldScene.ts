@@ -5,6 +5,7 @@ import { ENCOUNTER_RATE_MULT, FORCE_SPECIES, attachFpsOverlay, applyScreenScale,
 import { ZONES, type ZoneDef, type NpcDef } from "@/data/zones";
 import type { BattleInitData } from "@/scenes/BattleScene";
 import { SCRIPTS } from "@/data/scripts";
+import { playSfx } from "@/audio/sound";
 import { createGroundImages } from "@/gfx/groundArt";
 import { fitSpriteScale } from "@/gfx/spriteScale";
 import { CHAR_ANCHOR_Y } from "@/gfx/pixelart/characters";
@@ -237,6 +238,7 @@ export class WorldScene extends Phaser.Scene {
 
   private transitionToZone(targetId: string, spawnX: number, spawnY: number): void {
     this.isMoving = true; // block input during transition
+    playSfx(this, "door");
     this.cameras.main.fadeOut(200, 0, 0, 0);
     this.cameras.main.once("camerafadeoutcomplete", () => {
       this.setupZone(ZONES[targetId]);
@@ -386,9 +388,11 @@ export class WorldScene extends Phaser.Scene {
         let pages: string[];
         if (kind === "offer") {
           acceptQuest(this.game, def.id);
+          playSfx(this, "quest");
           pages = [...def.offer, `New quest: ${def.title}\n${def.summary}`];
         } else if (kind === "ready") {
           pages = [...def.ready, turnInQuest(this.game, def.id)];
+          playSfx(this, "questDone");
         } else {
           pages = [...def.active, `${def.title}\n${progressText(this.game, def)}`];
         }
@@ -425,6 +429,7 @@ export class WorldScene extends Phaser.Scene {
 
   /** Pauses the world and opens the pause menu or the merchant's shop (MenuScene resumes both scenes on close). */
   private openMenu(mode: "pause" | "shop" | "inn", shop?: string): void {
+    playSfx(this, "select");
     this.scene.pause("UIScene");
     this.scene.launch("MenuScene", { mode, shop });
     this.scene.pause();
@@ -453,6 +458,7 @@ export class WorldScene extends Phaser.Scene {
       wildLevel: level,
       zoneId: this.currentZone.id,
     };
+    playSfx(this, "encounter");
     this.scene.pause("UIScene");
     this.scene.launch("BattleScene", initData);
     this.scene.pause();

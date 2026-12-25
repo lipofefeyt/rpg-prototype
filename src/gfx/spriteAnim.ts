@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { playSfx } from "@/audio/sound";
 
 /**
  * Tween-based sprite animation for battle sprites. The art is static (one frame per
@@ -81,6 +82,7 @@ export function playSendIn(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image
   stopIdle(sprite);
   resetPose(sprite);
   sprite.setVisible(true);
+  playSfx(scene, "sendIn");
   const b = base(sprite);
   sprite.setScale(b.s * 0.2).setAlpha(0.2);
   scene.tweens.add({
@@ -121,6 +123,7 @@ export function playAttack(
     scene.tweens.add({
       targets: sprite, x: b.x - opts.dir * 10, scaleY: b.s * 0.9, scaleX: b.s * 1.06, duration: 130, ease: "Quad.easeOut",
       onComplete: () => {
+        playSfx(scene, "swing");
         scene.tweens.add({
           targets: sprite, x: b.x + opts.dir * 52, scaleY: b.s, scaleX: b.s * 0.96, duration: 110, ease: "Cubic.easeIn",
           onComplete: () => { onImpact(); scene.time.delayedCall(120, settle); },
@@ -131,6 +134,7 @@ export function playAttack(
   }
 
   // cast: rise + glow, then a projectile flies to the target
+  playSfx(scene, "cast");
   const glow = scene.add.circle(sprite.x, sprite.y - sprite.displayHeight * 0.5, 6, opts.color, 0.9).setDepth(sprite.depth + 1);
   scene.tweens.add({
     targets: sprite, y: b.y - 6, scaleY: b.s * 1.08, scaleX: b.s * 0.95, duration: 220, ease: "Sine.easeOut",
@@ -181,6 +185,7 @@ export function playHit(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, d
 
 /** Knocked out: sink, fade and flatten. */
 export function playFaint(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, onDone: () => void): void {
+  playSfx(scene, "faint");
   stopIdle(sprite);
   resetPose(sprite);
   const b = base(sprite);
@@ -192,6 +197,7 @@ export function playFaint(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image,
 
 /** Tamed by a charm: the monster shrinks into a glowing mote. */
 export function playTamed(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, onDone: () => void): void {
+  playSfx(scene, "charm");
   stopIdle(sprite);
   resetPose(sprite);
   const b = base(sprite);
@@ -203,5 +209,6 @@ export function playTamed(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image,
 
 /** Charm shake: a short wobble (works on any game object, e.g. the charm). */
 export function playWobble(scene: Phaser.Scene, obj: Phaser.GameObjects.GameObject & { angle: number }): void {
+  playSfx(scene, "wobble");
   scene.tweens.add({ targets: obj, angle: { from: -12, to: 12 }, duration: 90, yoyo: true, repeat: 2, onComplete: () => { obj.angle = 0; } });
 }

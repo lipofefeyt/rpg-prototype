@@ -13,6 +13,8 @@ import { drawPanel } from "@/gfx/panel";
 import { QUESTS, QUEST_ORDER } from "@/data/quests";
 import { getQuestLog, progressText, rewardText } from "@/systems/quests";
 import type { WorldScene } from "@/scenes/WorldScene";
+import { isSoundOn, playSfx, setSoundOn } from "@/audio/sound";
+import type { SfxName } from "@/audio/sfx";
 import { centerFixedLayout } from "@/config";
 
 /**
@@ -30,7 +32,7 @@ const PANEL_FILL = 0x0b0f2e;
 const ROW_H = 24, VISIBLE = 9, LIST_X = 8, LIST_Y = 34, LIST_W = 274;
 const INFO_X = 290, INFO_W = 182;
 
-interface Row { label: string; sub?: string; enabled?: boolean; act?: () => void }
+interface Row { label: string; sub?: string; enabled?: boolean; act?: () => void; sfx?: SfxName /* default "select" */ }
 interface Screen {
   title: string;
   rows: Row[];
@@ -151,6 +153,7 @@ export class MenuScene extends Phaser.Scene {
 
   private back() {
     if (this.busy) return;
+    playSfx(this, "back");
     if (this.stack.length <= 1) { this.close(); return; }
     this.flash = "";
     this.stack.pop();
@@ -163,13 +166,16 @@ export class MenuScene extends Phaser.Scene {
     const n = f.make().rows.length;
     if (n === 0) return;
     f.cursor = (f.cursor + dy + n) % n;
+    playSfx(this, "move");
     this.render();
   }
 
   private activate() {
     if (this.busy) return;
     const row = this.top().make().rows[this.top().cursor];
-    if (!row || row.enabled === false || !row.act) return;
+    if (!row) return;
+    if (row.enabled === false || !row.act) { playSfx(this, "denied"); this.render(); return; }
+    playSfx(this, row.sfx ?? "select");
     row.act();
     this.render(); // act() may have changed gold/inventory/stack
   }
@@ -258,12 +264,14 @@ export class MenuScene extends Phaser.Scene {
         { label: "Equipment", sub: "gear up your party", act: () => this.push(() => this.partyPicker()) },
         { label: "Quests", sub: this.questSummary(), act: () => this.push(() => this.questLog()) },
         { label: "Pack", sub: "items & spare gear", act: () => this.push(() => this.pack()) },
-        { label: "Close", act: () => this.close() },
+        { label: "Sound", sub: isSoundOn() ? "on" : "off", act: () => { setSoundOn(this.game, !isSoundOn()); playSfx(this, "select"); } },
+        { label: "Close", sfx: "back", act: () => this.close() },
       ],
       info: (i) => [
         ["Equip weapons, armor and trinkets. Gear adds flat bonuses to a fighter's stats.",
          "Review the tasks people have given you.",
          "Use healing items, and review spare gear.",
+         "Turn sound effects on or off.",
          "Back to the road."][i] ?? "",
       ],
     };
@@ -356,14 +364,14 @@ export class MenuScene extends Phaser.Scene {
     const actions: (() => EquipLoadout)[] = []; // hypothetical loadout per row, for the info panel
     if (equipped) {
       rows.push({
-        label: "(Unequip)", sub: this.gearName(equipped),
+        sfx: "equip", label: "(Unequip)", sub: this.gearName(equipped),
         act: () => { equipItem(this.game, c, slot, null); this.flash = `Removed ${EQUIPMENT[equipped].name}.`; this.stack.pop(); },
       });
       actions.push(() => { const l = { ...c.equipment }; delete l[slot]; return l; });
     }
     for (const id of ids) {
       rows.push({
-        label: EQUIPMENT[id].name, sub: `x${inv[id]}  ${describeBonus(EQUIPMENT[id].bonus)}`,
+        label: EQUIPMENT[id].name, sub: `x${inv[id]}  ${describeBonus(EQUIPMENT[id].bonus)}`, sfx: "equip",
         act: () => { equipItem(this.game, c, slot, id); this.flash = `Equipped ${EQUIPMENT[id].name}.`; this.stack.pop(); },
       });
       actions.push(() => ({ ...c.equipment, [slot]: id }));
@@ -411,7 +419,7 @@ export class MenuScene extends Phaser.Scene {
       title: `Use ${item.name} on…`,
       rows: party.map(c => ({
         label: c.name, sub: `HP ${c.currentHp}/${c.maxHp}`,
-        enabled: c.currentHp > 0 && c.currentHp < c.maxHp,
+        enabled: c.currentHp > 0 && c.currentHp < c.maxHp, sfx: "heal",
         act: () => {
           const inv = getInventory(this.game);
           if ((inv[itemId] ?? 0) <= 0) return;
@@ -440,9 +448,9 @@ export class MenuScene extends Phaser.Scene {
         {
           label: "Rest", sub: needs ? `${cost}g` : "all rested",
           enabled: needs && gold >= cost,
-          act: () => this.rest(cost),
+          sfx: "rest", act: () => this.rest(cost),
         },
-        { label: "Leave", act: () => this.close() },
+        { label: "Leave", sfx: "back", act: () => this.close() },
       ],
       info: (i) => {
         if (i === 1) return ["Safe travels."];
@@ -479,7 +487,7 @@ export class MenuScene extends Phaser.Scene {
       rows: [
         { label: "Buy", sub: "supplies & gear", act: () => this.push(() => this.shopBuy()) },
         { label: "Sell", sub: "spare gear for coin", act: () => this.push(() => this.shopSell()) },
-        { label: "Leave", act: () => this.close() },
+        { label: "Leave", sfx: "back", act: () => this.close() },
       ],
       info: (i) => [["Charms, draughts and starter gear.", "I'll buy any spare gear at half price.", "Safe travels."][i] ?? ""],
     };
@@ -500,7 +508,7 @@ export class MenuScene extends Phaser.Scene {
     return {
       title: `${this.shopId === "outpost" ? "SMITH" : "MERCHANT"} — Buy`,
       rows: goods.map(gd => ({
-        label: gd.name, sub: `${gd.price}g`, enabled: gold >= gd.price,
+        label: gd.name, sub: `${gd.price}g`, enabled: gold >= gd.price, sfx: "coin",
         act: () => {
           addGold(this.game, -gd.price);
           addToInventory(this.game, gd.id);
@@ -515,7 +523,7 @@ export class MenuScene extends Phaser.Scene {
     const inv = getInventory(this.game);
     const ids = this.ownedGear();
     const rows: Row[] = ids.map(id => ({
-      label: EQUIPMENT[id].name, sub: `x${inv[id]}  ${sellPrice(id)}g`,
+      label: EQUIPMENT[id].name, sub: `x${inv[id]}  ${sellPrice(id)}g`, sfx: "coin",
       act: () => {
         const cur = getInventory(this.game);
         cur[id] = Math.max(0, (cur[id] ?? 0) - 1);

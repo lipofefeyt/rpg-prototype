@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { drawPanel } from "@/gfx/panel";
+import { playSfx } from "@/audio/sound";
 import { BASE_WIDTH, SAFE_INSET_X, LOGICAL_W, LOGICAL_H } from "@/config";
 
 const PAD           = 10;
@@ -87,6 +88,7 @@ export class DialogueBox {
       this.skipTypewriter();
       return;
     }
+    playSfx(this.scene, "move");
     this.pageIndex++;
     if (this.pageIndex < this.pages.length) {
       this.typePage(this.pages[this.pageIndex]);
@@ -119,6 +121,7 @@ export class DialogueBox {
       callback: () => {
         i++;
         this.textObj.setText(text.slice(0, i));
+        if (i % 3 === 1 && text[i - 1].trim()) playSfx(this.scene, "text");
         if (i >= text.length) this.onPageComplete();
       },
     });
