@@ -1,13 +1,17 @@
 import Phaser from "phaser";
 import { type Direction } from "@/types";
 import { TILE_SIZE, ANIM_BASE, MS_PER_GAME_MINUTE, TILE_GRASS, TILE_PATH, TILE_TALLGRASS, TILE_CAVE_FLOOR } from "@/constants";
-import { ENCOUNTER_RATE_MULT, FORCE_SPECIES, attachFpsOverlay, applyScreenScale, CANVAS_W, CANVAS_H, SPRITE_SCALE } from "@/config";
+import {
+  ENCOUNTER_RATE_MULT, FORCE_SPECIES, applyScreenScale, CANVAS_W, CANVAS_H, WORLD_K, WORLD_SPRITE_SCALE, WORLD_VIEW_W, WORLD_VIEW_H,
+} from "@/config";
 import { ZONES, npcClaims, type ZoneDef, type NpcDef } from "@/data/zones";
 import type { BattleInitData } from "@/scenes/BattleScene";
 import { SCRIPTS } from "@/data/scripts";
 import { playSfx } from "@/audio/sound";
 import { playMusic } from "@/audio/music";
 import { createGroundImages } from "@/gfx/groundArt";
+import { ensureCharacterSheet } from "@/gfx/characterSheets";
+import { UI_FONT } from "@/gfx/crispText";
 import { fitSpriteScale } from "@/gfx/spriteScale";
 import { CHAR_ANCHOR_Y } from "@/gfx/pixelart/characters";
 import { BOSSES, bossFlag } from "@/data/bosses";
@@ -19,6 +23,11 @@ import {
 } from "@/systems/quests";
 
 const MOVE_DURATION = 150;
+
+/** Tiles of scenery shown past a zone's edges, so the player is never under the touch controls there. */
+const EDGE_TILES = 3;
+/** Scenery needed on each side of [tiles] tiles for a view of [viewPx] to never run past it. */
+const edgePad = (tiles: number, viewPx: number) => Math.max(EDGE_TILES, Math.ceil((viewPx / TILE_SIZE - tiles) / 2));
 
 /** Characters are taller than a tile, so whoever stands further down the map is drawn in front (between 1 and 2). */
 const rowDepth = (tileY: number) => 1 + tileY / 1000;
@@ -101,12 +110,13 @@ export class WorldScene extends Phaser.Scene {
     this.direction = resume?.direction ?? "down";
 
     // ── Player ──────────────────────────────────────────────────────────────
+    ensureCharacterSheet(this, "player");
     this.player = this.add.sprite(
       this.tileX * TILE_SIZE + TILE_SIZE / 2,
       this.tileY * TILE_SIZE + TILE_SIZE / 2,
       "player",
       0,
-    ).setDepth(rowDepth(this.tileY)).setScale(SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
+    ).setDepth(rowDepth(this.tileY)).setScale(WORLD_SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
 
     // ── Zone (tilemap + NPCs) ────────────────────────────────────────────────
     this.setupZone(startZone);
@@ -114,7 +124,7 @@ export class WorldScene extends Phaser.Scene {
 
     // ── Camera ──────────────────────────────────────────────────────────────
     // Default (centre) origin: startFollow / setBounds assume it. Zoom is about the screen centre.
-    applyScreenScale(this, false);
+    applyScreenScale(this, false, WORLD_K);
     this.cameras.main.startFollow(this.player, true);
     this.cameras.main.setDeadzone(TILE_SIZE / 2, TILE_SIZE / 2);
 
@@ -155,7 +165,6 @@ export class WorldScene extends Phaser.Scene {
     this.events.on(Phaser.Scenes.Events.RESUME, () => { playMusic(this, this.currentZone.music); this.requireZRelease = true; this.refreshQuestMarkers(); this.refreshBosses(); });
 
     this.scene.launch("UIScene");
-    attachFpsOverlay(this);
 
     autosave(this.game, this.getSaveState()); // covers "quit before taking a single step"
   }
@@ -223,14 +232,14 @@ export class WorldScene extends Phaser.Scene {
     // The tilemap stays as the logic layer (walkability, encounters via getTileAt) but the ground
     // is drawn from the painted images instead (gfx/groundArt.ts).
     this.groundLayer.setVisible(false);
-    this.groundImages = createGroundImages(this, zone.id, zone.mapData);
+    const padX = edgePad(zone.cols, WORLD_VIEW_W), padY = edgePad(zone.rows, WORLD_VIEW_H);
+    this.groundImages = createGroundImages(this, zone.id, zone.mapData, padX, padY);
 
-    // Camera bounds
-    this.cameras.main.setBounds(
-      0, 0,
-      this.tilemap.widthInPixels,
-      this.tilemap.heightInPixels,
-    );
+    // Camera bounds: a little past the zone's edges, or centred on a zone smaller than the view
+    const zoneW = this.tilemap.widthInPixels, zoneH = this.tilemap.heightInPixels;
+    const boundsW = Math.max(WORLD_VIEW_W, zoneW + EDGE_TILES * 2 * TILE_SIZE);
+    const boundsH = Math.max(WORLD_VIEW_H, zoneH + EDGE_TILES * 2 * TILE_SIZE);
+    this.cameras.main.setBounds((zoneW - boundsW) / 2, (zoneH - boundsH) / 2, boundsW, boundsH);
 
     // Spawn NPCs
     for (const def of zone.npcs) {
@@ -300,12 +309,13 @@ export class WorldScene extends Phaser.Scene {
       boss.setVisible(this.isNpcActive(def));
       return boss;
     }
+    ensureCharacterSheet(this, `npc-${def.id}`);
     const spr = this.add.sprite(
       def.tileX * TILE_SIZE + TILE_SIZE / 2,
       def.tileY * TILE_SIZE + TILE_SIZE / 2,
       `npc-${def.id}`,
       ANIM_BASE[def.facing],
-    ).setDepth(rowDepth(def.tileY)).setScale(SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
+    ).setDepth(rowDepth(def.tileY)).setScale(WORLD_SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
     // Subtle idle bob, desynced per NPC so a town doesn't move in lockstep.
     const bob = this.tweens.add({
       targets: spr, y: spr.y - 1, duration: 650, delay: Math.random() * 700,
@@ -426,8 +436,9 @@ export class WorldScene extends Phaser.Scene {
       const spr = this.activeNpcs[i];
       const mark = markerFor(this.game, def.questIds) ?? (def.inn ? "INN" : null);
       if (!spr || !mark) return;
-      const t = this.add.text(spr.x, spr.y - 24, mark, {
-        fontSize: mark === "INN" ? "8px" : "11px", fontFamily: "monospace", fontStyle: "bold",
+      const t = this.add.text(spr.x, spr.y - 27, mark, {
+        // whole font pixels at the world's zoom (see gfx/crispText.ts for the 16px grid)
+        fontSize: `${(16 * (mark === "INN" ? 2 : 3)) / WORLD_K}px`, fontFamily: UI_FONT, resolution: WORLD_K,
         color: mark === "!" ? "#ffdd44" : mark === "?" ? "#66ddff" : "#ffaa77", stroke: "#000000", strokeThickness: 3,
       }).setOrigin(0.5).setDepth(4);
       this.tweens.add({ targets: t, y: t.y - 3, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });

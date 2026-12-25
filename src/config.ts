@@ -40,15 +40,28 @@ export const CANVAS_H = LOGICAL_H * SCREEN_K;
 /** Display scale for sprites rasterised at SCREEN_K x by gfx/enhance.ts (1 texel = 1 device pixel). */
 export const SPRITE_SCALE = 1 / SCREEN_K;
 
+/** The overworld aims to show about this many 16px tiles across, whatever the screen. */
+const WORLD_TILES_ACROSS = 29;
+/**
+ * Camera zoom of the overworld, in device pixels per logical pixel (Galaxy S25: 5). The world has its
+ * own, closer zoom than the interface (SCREEN_K), and its art is drawn at this size so it stays sharp.
+ */
+export const WORLD_K = Math.max(SCREEN_K, Math.round(CANVAS_W / (WORLD_TILES_ACROSS * 16)));
+/** Display scale for art rasterised at WORLD_K x. */
+export const WORLD_SPRITE_SCALE = 1 / WORLD_K;
+/** The part of the world visible at once, in logical px. */
+export const WORLD_VIEW_W = CANVAS_W / WORLD_K;
+export const WORLD_VIEW_H = CANVAS_H / WORLD_K;
+
 /**
  * Zoom a scene's main camera by SCREEN_K. With the default origin the zoom is about the screen
  * centre (what startFollow / setBounds expect - use that for scrolling world scenes); with
  * topLeft the camera's (0,0) stays at the top-left, so scrollFactor(0) overlays and fixed
  * layouts can be positioned in plain logical coordinates.
  */
-export function applyScreenScale(scene: Phaser.Scene, topLeft = true): Phaser.Cameras.Scene2D.Camera {
+export function applyScreenScale(scene: Phaser.Scene, topLeft = true, zoom = SCREEN_K): Phaser.Cameras.Scene2D.Camera {
   const cam = scene.cameras.main;
-  cam.setZoom(SCREEN_K);
+  cam.setZoom(zoom);
   if (topLeft) cam.setOrigin(0, 0);
   return cam;
 }
