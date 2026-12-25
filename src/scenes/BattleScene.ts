@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { anchor, playEntrance, playSendIn, playAttack, playBuff, playHit, playFaint, playTamed, playWobble } from "@/gfx/spriteAnim";
-import { drawPanel, drawHpBar } from "@/gfx/panel";
+import { drawPanel, drawHpBar, shadeColor } from "@/gfx/panel";
 import { recordBoss, recordDefeat, recordTame } from "@/systems/quests";
 import { BOSSES, bossFlag, type BossDef } from "@/data/bosses";
 import { EQUIPMENT, canEquip, classOf, goldReward, rollGearDrop } from "@/data/equipment";
@@ -16,26 +16,14 @@ import type { SfxName } from "@/audio/sfx";
 import { MAX_PARTY_SIZE, blackout, setFlag, addGold, addToInventory, getParty, setParty, getInventory, setInventory, reclaimGear } from "@/systems/playerState";
 import { autosave } from "@/systems/saveLoad";
 import type { WorldScene } from "@/scenes/WorldScene";
-import { fighterWidth, setFighter, shootsFromAfar } from "@/gfx/battleSprites";
-import { centerFixedLayout, attachFpsOverlay } from "@/config";
+import { castShadow, followShadow, setFighter, shootsFromAfar } from "@/gfx/battleSprites";
+import {
+  BACK, CELLS, FIELD_H, HORIZON_Y, HP_BAR_H, PLAYER_HP, PLAYER_POS, TEXT, WILD_HP, WILD_POS, inside,
+} from "@/gfx/battleLayout";
+import { LOGICAL_H, LOGICAL_W, applyScreenScale, attachFpsOverlay } from "@/config";
 
-// ── Layout ────────────────────────────────────────────────────────────────────
-const W = 480, H = 320;
-const BG_W = 2400; // backdrop strips are drawn far wider than W so wide screens have no empty sides
-const FIELD_H = 178;
-const UI_Y    = FIELD_H;
-const SKY_H   = 108;
 
-const WILD_X = 370, WILD_Y = 118; // keeps the 64px sprite clear of the player HP panel (top y=126)
-const PLYR_X =  90, PLYR_Y = 170;
-const HP_BAR_W = 155, HP_BAR_H = 8;
-// HP bar top-left corners (the wild panel sits at 8,8 and the player's at 216,126; the bar is 26px in, 30px down, centred)
-const WILD_BAR_X = 8 + 26,   WILD_BAR_Y = 8 + 30 - HP_BAR_H / 2;
-const PC_BAR_X   = 216 + 26, PC_BAR_Y   = 126 + 30 - HP_BAR_H / 2;
-
-const BTN_W = 234, BTN_H = 30;
-const BTN_ROWS = [UI_Y + 66, UI_Y + 100];
-const BTN_COLS = [4, 242];
+const BAR_COLOR = 0x090916;
 
 /** Sky / ground / horizon line / shadow colours per zone. */
 const BATTLE_BACKDROPS: Record<string, { sky: number; ground: number; horizon: number; shadow: number }> = {
@@ -93,6 +81,7 @@ export class BattleScene extends Phaser.Scene {
   private wildSprite!: Phaser.GameObjects.Sprite;
   private pcSprite!: Phaser.GameObjects.Sprite;
   private pcShadow!: Phaser.GameObjects.Ellipse;
+  private wildShadow!: Phaser.GameObjects.Ellipse;
 
   private wildHpFill!: Phaser.GameObjects.Graphics;
   private pcHpFill!: Phaser.GameObjects.Graphics;
@@ -155,23 +144,23 @@ export class BattleScene extends Phaser.Scene {
     }
     this.activeIndex = Math.max(0, this.party.findIndex(c => c.currentHp > 0));
 
-    centerFixedLayout(this, 0x090916);
+    applyScreenScale(this).setBackgroundColor(BAR_COLOR);
     const bg = BATTLE_BACKDROPS[zoneId] ?? BATTLE_BACKDROPS.overworld;
-    const { sky: skyCol, ground: gndCol, horizon: hrzCol, shadow: shdCol } = bg;
 
-    // Background
-    this.add.rectangle(W / 2, SKY_H / 2,              BG_W, SKY_H,           skyCol);
-    this.add.rectangle(W / 2, SKY_H + (FIELD_H - SKY_H) / 2, BG_W, FIELD_H - SKY_H, gndCol);
-    this.add.rectangle(W / 2, SKY_H, BG_W, 2, hrzCol);
-    const wildShadow = this.add.ellipse(WILD_X, WILD_Y, 56, 10, shdCol, 0.55);
-    this.pcShadow = this.add.ellipse(PLYR_X, PLYR_Y, 56, 10, shdCol, 0.55);
+    // Background: the sky pales towards the horizon and the ground darkens towards the viewer
+    const field = this.add.graphics();
+    this.fillBands(field, 0, HORIZON_Y, bg.sky, -0.12, 0.25);
+    this.fillBands(field, HORIZON_Y, FIELD_H, bg.ground, 0.14, -0.16);
+    field.fillStyle(bg.horizon).fillRect(0, HORIZON_Y - 1, LOGICAL_W, 2);
+    this.wildShadow = this.add.ellipse(WILD_POS.x, WILD_POS.y, 56, 14, bg.shadow, 0.55);
+    this.pcShadow = this.add.ellipse(PLAYER_POS.x, PLAYER_POS.y, 56, 14, bg.shadow, 0.55);
 
     // Battle sprites: the art faces right, so the wild one is mirrored to face the player's
-    this.wildSprite = this.add.sprite(WILD_X, WILD_Y, "").setFlipX(true);
+    this.wildSprite = this.add.sprite(WILD_POS.x, WILD_POS.y, "").setFlipX(true);
     setFighter(this, this.wildSprite, wildSpeciesId);
-    wildShadow.width = fighterWidth(this.wildSprite, wildSpeciesId) + 8;
+    castShadow(this.wildShadow, this.wildSprite);
     anchor(this.wildSprite);
-    this.pcSprite = this.add.sprite(PLYR_X, PLYR_Y, "");
+    this.pcSprite = this.add.sprite(PLAYER_POS.x, PLAYER_POS.y, "");
     this.showActiveFighter();
     playEntrance(this, this.wildSprite, 1);
     playEntrance(this, this.pcSprite, -1);
@@ -180,49 +169,43 @@ export class BattleScene extends Phaser.Scene {
     this.buildWildHpPanel();
     this.buildPcHpPanel();
 
-    // Divider + bottom BG
-    this.add.rectangle(W / 2, FIELD_H, BG_W, 2, 0x000000).setOrigin(0.5, 0);
-    this.add.rectangle(W / 2, UI_Y + (H - UI_Y) / 2, BG_W, H - UI_Y, 0x090916);
+    // Bottom bar
+    this.add.rectangle(0, FIELD_H, LOGICAL_W, LOGICAL_H - FIELD_H, BAR_COLOR).setOrigin(0);
+    this.add.rectangle(0, FIELD_H, LOGICAL_W, 2, 0x27498f).setOrigin(0);
     attachFpsOverlay(this);
 
     // Message text
-    this.msgText = this.add.text(12, UI_Y + 8, "", {
+    this.msgText = this.add.text(TEXT.x, TEXT.y, "", {
       fontSize: "12px", color: "#e8eeff", fontFamily: "monospace",
-      wordWrap: { width: W - 24 },
+      wordWrap: { width: TEXT.w },
     });
 
     // Action buttons
     this.btnGfx = this.add.graphics();
     const ACTION_LABELS = ["FIGHT", "PACK", "PARTY", "FLEE"];
-    for (let i = 0; i < 4; i++) {
-      const r = Math.floor(i / 2), c = i % 2;
+    CELLS.forEach(({ x, y, w, h }, i) => {
       this.btnLabels.push(
-        this.add.text(BTN_COLS[c] + BTN_W / 2, BTN_ROWS[r] + BTN_H / 2, ACTION_LABELS[i], {
-          fontSize: "11px", color: "#e8eeff", fontFamily: "monospace",
+        this.add.text(x + w / 2, y + h / 2, ACTION_LABELS[i], {
+          fontSize: "13px", color: "#e8eeff", fontFamily: "monospace",
         }).setOrigin(0.5),
       );
-    }
+    });
 
     // BACK button for touch players (shown only while a grid with a cancel action is up)
-    this.backBtn = this.add.rectangle(W - 44, UI_Y + 18, 80, 24, 0x0d1a3a)
+    this.backBtn = this.add.rectangle(BACK.x + BACK.w / 2, BACK.y + BACK.h / 2, BACK.w, BACK.h, 0x0d1a3a)
       .setStrokeStyle(1.5, 0x4488ff).setVisible(false);
-    this.backLabel = this.add.text(W - 44, UI_Y + 18, "BACK", {
-      fontSize: "11px", color: "#aaccff", fontFamily: "monospace",
+    this.backLabel = this.add.text(this.backBtn.x, this.backBtn.y, "BACK", {
+      fontSize: "13px", color: "#aaccff", fontFamily: "monospace",
     }).setOrigin(0.5).setVisible(false);
 
     // Generic grid (move / item / party select)
     this.gridGfx = this.add.graphics();
-    for (let i = 0; i < 4; i++) {
-      const r = Math.floor(i / 2), c = i % 2;
+    for (const { x, y, w, h } of CELLS) {
       this.gridLabels.push(
-        this.add.text(BTN_COLS[c] + 10, BTN_ROWS[r] + BTN_H / 2 - 5, "", {
-          fontSize: "10px", color: "#e8eeff", fontFamily: "monospace",
-        }),
+        this.add.text(x + 10, y + 4, "", { fontSize: "12px", color: "#e8eeff", fontFamily: "monospace" }),
       );
       this.gridSubLabels.push(
-        this.add.text(BTN_COLS[c] + BTN_W - 6, BTN_ROWS[r] + BTN_H / 2 + 5, "", {
-          fontSize: "9px", color: "#aabbcc", fontFamily: "monospace",
-        }).setOrigin(1, 0.5),
+        this.add.text(x + w - 8, y + h - 5, "", { fontSize: "9px", color: "#aabbcc", fontFamily: "monospace" }).setOrigin(1, 1),
       );
     }
     this.hideGrid();
@@ -245,6 +228,8 @@ export class BattleScene extends Phaser.Scene {
   }
 
   update() {
+    followShadow(this.wildShadow, this.wildSprite);
+    followShadow(this.pcShadow, this.pcSprite);
     const JD = Phaser.Input.Keyboard.JustDown;
     if (this.msgWaiting) { if (JD(this.zKey)) this.advanceMsg(); return; }
     // Keys only count while their buttons are up, so nothing can be picked during an animation.
@@ -252,10 +237,19 @@ export class BattleScene extends Phaser.Scene {
     else if (this.gridGfx.visible) this.handleGridInput(); // move-select / item-select / party-select(-forced)
   }
 
+  /** Fills the screen's width from [top] to [bottom] in steps from one shade of [color] to another. */
+  private fillBands(g: Phaser.GameObjects.Graphics, top: number, bottom: number, color: number, from: number, to: number): void {
+    const n = 8, h = (bottom - top) / n;
+    for (let i = 0; i < n; i++) {
+      const y = Math.round(top + i * h);
+      g.fillStyle(shadeColor(color, from + ((to - from) * i) / (n - 1))).fillRect(0, y, LOGICAL_W, Math.round(top + (i + 1) * h) - y);
+    }
+  }
+
   /** Shows whoever is fighting on the player's side. */
   private showActiveFighter(): void {
     setFighter(this, this.pcSprite, this.pc.speciesId);
-    this.pcShadow.width = fighterWidth(this.pcSprite, this.pc.speciesId) + 8;
+    castShadow(this.pcShadow, this.pcSprite);
     anchor(this.pcSprite);
   }
 
@@ -280,7 +274,7 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
     if (!this.gridGfx.visible) return;
-    if (this.onGridCancel && this.backBtn.visible && this.backBtn.getBounds().contains(pt.x, pt.y)) {
+    if (this.onGridCancel && this.backBtn.visible && inside(BACK, pt.x, pt.y)) {
       this.onGridCancel();
       return;
     }
@@ -293,11 +287,7 @@ export class BattleScene extends Phaser.Scene {
 
   /** Index (0-3) of the 2x2 button cell under scene point (x, y), or -1. */
   private cellAt(x: number, y: number): number {
-    for (let i = 0; i < 4; i++) {
-      const bx = BTN_COLS[i % 2], by = BTN_ROWS[Math.floor(i / 2)];
-      if (x >= bx && x <= bx + BTN_W && y >= by && y <= by + BTN_H) return i;
-    }
-    return -1;
+    return CELLS.findIndex(cell => inside(cell, x, y));
   }
 
   // ── Message system ────────────────────────────────────────────────────────
@@ -305,9 +295,19 @@ export class BattleScene extends Phaser.Scene {
   private showMsg(line: Line, onDone?: () => void) {
     const text = typeof line === "string" ? line : line.text;
     if (typeof line !== "string") playSfx(this, line.sfx);
-    this.msgText.setText(text);
+    this.writeText(text, TEXT.w);
     this.msgCallback = onDone ?? null;
     this.msgWaiting = true;
+  }
+
+  /** Text next to a choice of buttons, which leave it less room than a message has. */
+  private prompt(text: string) {
+    this.writeText(text, TEXT.promptW);
+  }
+
+  private writeText(text: string, width: number) {
+    this.msgText.style.wordWrapWidth = width; // not setWordWrapWidth(), which would first redraw the old text
+    this.msgText.setText(text);
   }
 
   private advanceMsg() {
@@ -339,7 +339,7 @@ export class BattleScene extends Phaser.Scene {
   private enterMenu() {
     this.state = "menu";
     this.cursor = 0;
-    this.msgText.setText("What will you do?");
+    this.prompt("What will you do?");
     this.showActionButtons();
     this.hideGrid();
   }
@@ -398,19 +398,18 @@ export class BattleScene extends Phaser.Scene {
   private redrawGrid() {
     this.gridGfx.clear();
     for (let i = 0; i < 4; i++) {
-      const r = Math.floor(i / 2), c = i % 2;
-      const [x, y] = [BTN_COLS[c], BTN_ROWS[r]];
+      const { x, y, w, h } = CELLS[i];
       const sel = i === this.cursor;
       const entry = this.gridEntries[i];
       const enabled = entry?.enabled ?? false;
-      drawPanel(this.gridGfx, x, y, BTN_W, BTN_H, {
+      drawPanel(this.gridGfx, x, y, w, h, {
         cut: 2, borderWidth: 1.5, shadow: false, fillAlpha: 1,
         fill: sel ? 0x1a3a7a : (enabled ? 0x0d1a3a : 0x0a0a1a),
         border: sel ? 0x5a98ff : (enabled ? 0x233a80 : 0x1a1a28),
       });
       if (entry?.typeColor !== undefined) {
         this.gridGfx.fillStyle(entry.typeColor);
-        this.gridGfx.fillRect(x + BTN_W - 14, y + 5, 8, 8);
+        this.gridGfx.fillRect(x + w - 18, y + 7, 10, 10);
       }
     }
   }
@@ -434,7 +433,7 @@ export class BattleScene extends Phaser.Scene {
     }
     this.state = "move-select";
     this.cursor = 0;
-    this.msgText.setText("Choose a move:");
+    this.prompt("Choose a move:");
     this.hideActionButtons();
     const entries: GridEntry[] = this.pc.moves.map(slot => {
       const mv = MOVES[slot.moveId];
@@ -464,7 +463,7 @@ export class BattleScene extends Phaser.Scene {
   private enterItemSelect() {
     this.state = "item-select";
     this.cursor = 0;
-    this.msgText.setText("Use which item?");
+    this.prompt("Use which item?");
     this.hideActionButtons();
     const inv = getInventory(this.game);
     this.itemIds = Object.keys(ITEMS).filter(id => (inv[id] ?? 0) > 0);
@@ -516,7 +515,7 @@ export class BattleScene extends Phaser.Scene {
   private enterPartySelect(forced: boolean) {
     this.state = forced ? "party-select-forced" : "party-select";
     this.cursor = 0;
-    this.msgText.setText(forced ? "Choose your next fighter:" : "Who will fight?");
+    this.prompt(forced ? "Choose your next fighter:" : "Who will fight?");
     this.hideActionButtons();
     const entries: GridEntry[] = this.party.map((c, i) => ({
       label: c.name,
@@ -796,7 +795,7 @@ export class BattleScene extends Phaser.Scene {
     const shakes = caught ? 3 : Math.floor(Math.random() * 3);
 
     // The monster shrinks into the charm, which then wobbles once per shake.
-    const charm = this.add.rectangle(WILD_X, WILD_Y - 14, 10, 10, 0xe0b030)
+    const charm = this.add.rectangle(WILD_POS.x, WILD_POS.y - 22, 16, 16, 0xe0b030)
       .setStrokeStyle(2, 0x7a5a10).setVisible(false);
     playTamed(this, this.wildSprite, () => charm.setVisible(true));
 
@@ -833,7 +832,7 @@ export class BattleScene extends Phaser.Scene {
     const choices = [...this.party.filter((_, i) => i !== hero), this.wild];
     this.state = "release-select";
     this.cursor = cursor;
-    this.msgText.setText("Your party is full. Who will you release?");
+    this.prompt("Your party is full. Who will you release?");
     this.showGrid(choices.map(c => ({
       label: c.name,
       sublabel: c === this.wild ? `Lv.${c.level} (new)` : `Lv.${c.level} HP ${c.currentHp}/${c.maxHp}`,
@@ -849,7 +848,7 @@ export class BattleScene extends Phaser.Scene {
     entries[cell] = { label: "GO BACK", sublabel: "", enabled: true };
     entries[releaseCell] = { label: "RELEASE", sublabel: "", enabled: true };
     this.cursor = cell;
-    this.msgText.setText(`Release ${leaving.name} (Lv.${leaving.level})? It won't come back.`);
+    this.prompt(`Release ${leaving.name} (Lv.${leaving.level})? It won't come back.`);
     this.showGrid(entries, (i) => {
       if (i === cell) goBack();
       else if (i === releaseCell) this.release(leaving);
@@ -872,12 +871,12 @@ export class BattleScene extends Phaser.Scene {
 
   private updateWildHp() {
     const frac = Math.max(0, this.wild.currentHp / this.wild.maxHp);
-    drawHpBar(this.wildHpFill, WILD_BAR_X, WILD_BAR_Y, HP_BAR_W, HP_BAR_H, frac, this.hpColor(frac));
+    drawHpBar(this.wildHpFill, WILD_HP.barX, WILD_HP.barY, WILD_HP.barW, HP_BAR_H, frac, this.hpColor(frac));
   }
 
   private updatePcHp() {
     const frac = Math.max(0, this.pc.currentHp / this.pc.maxHp);
-    drawHpBar(this.pcHpFill, PC_BAR_X, PC_BAR_Y, HP_BAR_W, HP_BAR_H, frac, this.hpColor(frac));
+    drawHpBar(this.pcHpFill, PLAYER_HP.barX, PLAYER_HP.barY, PLAYER_HP.barW, HP_BAR_H, frac, this.hpColor(frac));
     this.pcHpText.setText(`${this.pc.currentHp}/${this.pc.maxHp}`);
   }
 
@@ -894,31 +893,32 @@ export class BattleScene extends Phaser.Scene {
 
   // ── HP panels ─────────────────────────────────────────────────────────────
 
-  private buildWildHpPanel() {
-    const [px, py, pw, ph] = [8, 8, 188, 50];
-    const g = this.add.graphics();
-    drawPanel(g, px, py, pw, ph, { cut: 2, fill: 0x0d1a2e, fillAlpha: 0.9, border: 0x27498f });
+  /** Frame, name, level and "HP" of a panel; the bar is drawn on top by updateWildHp/updatePcHp. */
+  private buildHpPanel(p: typeof PLAYER_HP, name: string, level: number) {
+    drawPanel(this.add.graphics(), p.x, p.y, p.w, p.h, { cut: 2, fill: 0x0d1a2e, fillAlpha: 0.9, border: 0x27498f });
+    const label = (x: number, y: number, text: string, color: string, size = "10px") =>
+      this.add.text(x, y, text, { fontSize: size, color, fontFamily: "monospace" });
+    label(p.x + 9, p.barY + HP_BAR_H / 2, "HP", "#ffdd44", "9px").setOrigin(0, 0.5);
+    return {
+      name: label(p.x + 9, p.y + 5, name, "#e8eeff", "12px"),
+      level: label(p.x + p.w - 9, p.y + 8, `Lv.${level}`, "#aaccff").setOrigin(1, 0),
+      fill: this.add.graphics(),
+    };
+  }
 
-    this.add.text(px + 8, py + 6, this.wild.name, { fontSize: "10px", color: "#e8eeff", fontFamily: "monospace" });
-    this.add.text(px + pw - 8, py + 6, `Lv.${this.wild.level}`, {
-      fontSize: "10px", color: "#aaccff", fontFamily: "monospace" }).setOrigin(1, 0);
-    this.add.text(px + 8, py + 26, "HP", { fontSize: "9px", color: "#ffdd44", fontFamily: "monospace" });
-    this.wildHpFill = this.add.graphics();
-    drawHpBar(this.wildHpFill, WILD_BAR_X, WILD_BAR_Y, HP_BAR_W, HP_BAR_H, 1, this.hpColor(1));
+  private buildWildHpPanel() {
+    this.wildHpFill = this.buildHpPanel(WILD_HP, this.wild.name, this.wild.level).fill;
+    this.updateWildHp();
   }
 
   private buildPcHpPanel() {
-    const [px, py, pw, ph] = [216, 126, 256, 50];
-    const g = this.add.graphics();
-    drawPanel(g, px, py, pw, ph, { cut: 2, fill: 0x0d1a2e, fillAlpha: 0.9, border: 0x27498f });
-
-    this.pcNameText = this.add.text(px + 8, py + 6, this.pc.name, { fontSize: "10px", color: "#e8eeff", fontFamily: "monospace" });
-    this.pcLevelText = this.add.text(px + pw - 8, py + 6, `Lv.${this.pc.level}`, {
-      fontSize: "10px", color: "#aaccff", fontFamily: "monospace" }).setOrigin(1, 0);
-    this.add.text(px + 8, py + 26, "HP", { fontSize: "9px", color: "#ffdd44", fontFamily: "monospace" });
-    this.pcHpFill = this.add.graphics();
-    this.pcHpText = this.add.text(px + pw - 8, py + 34, "", {
-      fontSize: "9px", color: "#99bbdd", fontFamily: "monospace" }).setOrigin(1, 0);
+    const p = PLAYER_HP;
+    const { name, level, fill } = this.buildHpPanel(p, this.pc.name, this.pc.level);
+    this.pcNameText = name;
+    this.pcLevelText = level;
+    this.pcHpFill = fill;
+    this.pcHpText = this.add.text(p.x + p.w - 9, p.barY + HP_BAR_H / 2, "", {
+      fontSize: "9px", color: "#99bbdd", fontFamily: "monospace" }).setOrigin(1, 0.5);
     this.updatePcHp(); // fighters can enter a battle already hurt
   }
 
@@ -938,10 +938,9 @@ export class BattleScene extends Phaser.Scene {
   private redrawActionButtons() {
     this.btnGfx.clear();
     for (let i = 0; i < 4; i++) {
-      const r = Math.floor(i / 2), c = i % 2;
-      const [x, y] = [BTN_COLS[c], BTN_ROWS[r]];
+      const { x, y, w, h } = CELLS[i];
       const sel = i === this.cursor;
-      drawPanel(this.btnGfx, x, y, BTN_W, BTN_H, {
+      drawPanel(this.btnGfx, x, y, w, h, {
         cut: 2, borderWidth: 1.5, shadow: false, fillAlpha: 1,
         fill: sel ? 0x1a3a7a : 0x0d1a3a, border: sel ? 0x5a98ff : 0x233a80,
       });

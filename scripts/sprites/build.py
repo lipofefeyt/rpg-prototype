@@ -216,7 +216,9 @@ def battle_strip(sid, idle, attack, hit, px, fps=2, lift=0, note=""):
         out.paste(pad.crop((w + mid - half, top, w + mid + half, low)), (i * w, 0))
     save(out, f"public/sprites/battle/{sid}.png")
     x0, y0, x1, _ = idle[0].getbbox()
-    BATTLE[str(sid)] = dict(w=w, h=h, idle=len(idle), attack=len(attack), hit=hit, fps=fps, px=px, feet=bottom - top + lift, bodyW=x1 - x0, bodyH=bottom - y0)
+    # what touches the ground (or, in the air, most of the body) carries the shadow
+    fx0, _, fx1, _ = (x0, 0, x1, 0) if lift else idle[0].crop((0, bottom - 7, idle[0].width, bottom)).getbbox()
+    BATTLE[str(sid)] = dict(w=w, h=h, idle=len(idle), attack=len(attack), hit=hit, fps=fps, px=px, feet=bottom - top + lift, footX=(fx0 + fx1) // 2 - mid, footW=fx1 - fx0, bodyW=x1 - x0, bodyH=bottom - y0)
 
 
 # ── Everything ───────────────────────────────────────────────────────────────

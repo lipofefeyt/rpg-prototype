@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { playSfx } from "@/audio/sound";
-import { middleY, playFighterAnim } from "@/gfx/battleSprites";
+import { fighterWidth, middleY, playFighterAnim } from "@/gfx/battleSprites";
 
 /**
  * Battle movements. Each fighter has idle and attack frames (gfx/battleSprites.ts); lunges, recoil
@@ -89,22 +89,24 @@ export function playAttack(
   const b = base(sprite);
 
   const settle = () => {
-    playFighterAnim(sprite, "recover", 240);
+    playFighterAnim(sprite, "recover", 280);
     scene.tweens.add({
-      targets: sprite, x: b.x, y: b.y, duration: 240, ease: "Quad.easeInOut",
+      targets: sprite, x: b.x, y: b.y, duration: 280, ease: "Quad.easeInOut",
       onComplete: () => { resetPose(sprite); startIdle(sprite); onDone(); },
     });
   };
 
   if (opts.style === "melee") {
-    // step back -> dash in while swinging -> impact -> return
+    // step back -> dash up to the target while swinging -> impact -> return
+    const reach = Math.abs(opts.target.x - b.x) - (fighterWidth(sprite) + fighterWidth(opts.target)) * 0.45;
+    const nearY = (b.y + opts.target.y) / 2;
     scene.tweens.add({
-      targets: sprite, x: b.x - opts.dir * 10, duration: 140, ease: "Quad.easeOut",
+      targets: sprite, x: b.x - opts.dir * 14, duration: 140, ease: "Quad.easeOut",
       onComplete: () => {
         playSfx(scene, "swing");
-        playFighterAnim(sprite, "swing", 260);
+        playFighterAnim(sprite, "swing", 330);
         scene.tweens.add({
-          targets: sprite, x: b.x + opts.dir * 60, duration: 230, ease: "Cubic.easeIn",
+          targets: sprite, x: b.x + opts.dir * reach, y: nearY, duration: 300, ease: "Cubic.easeIn",
           onComplete: () => { onImpact(); scene.time.delayedCall(140, settle); },
         });
       },
@@ -115,7 +117,7 @@ export function playAttack(
   // cast: the casting (or bow-drawing) frames with a growing glow, then a projectile flies to the target
   playSfx(scene, "cast");
   playFighterAnim(sprite, "swing", 420);
-  const glow = scene.add.circle(sprite.x + opts.dir * 14, middleY(sprite), 3, opts.color, 0.9).setDepth(sprite.depth + 1);
+  const glow = scene.add.circle(sprite.x + opts.dir * fighterWidth(sprite) * 0.5, middleY(sprite), 5, opts.color, 0.9).setDepth(sprite.depth + 1);
   scene.tweens.add({
     targets: glow, scale: 3, duration: 420, ease: "Sine.easeIn",
     onComplete: () => {
@@ -137,7 +139,7 @@ export function playBuff(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite,
   stopIdle(sprite);
   resetPose(sprite);
   const b = base(sprite);
-  const ring = scene.add.ellipse(sprite.x, sprite.y - 4, 20, 8, color, 0.7).setDepth(sprite.depth - 1);
+  const ring = scene.add.ellipse(sprite.x, sprite.y - 4, fighterWidth(sprite) * 0.45, 12, color, 0.7).setDepth(sprite.depth - 1);
   scene.tweens.add({ targets: ring, scaleX: 3.2, scaleY: 2.4, alpha: 0, duration: 380, ease: "Quad.easeOut", onComplete: () => ring.destroy() });
   scene.tweens.add({
     targets: sprite, scaleY: b.s * 1.12, scaleX: b.s * 0.94, duration: 160, yoyo: true, repeat: 1, ease: "Sine.easeInOut",
@@ -153,7 +155,7 @@ export function playHit(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, 
   sprite.setTintFill(0xffffff);
   scene.time.delayedCall(70, () => sprite.clearTint());
   scene.tweens.add({
-    targets: sprite, x: b.x + dir * 8, angle: dir * 6, duration: 60, yoyo: true, repeat: 2, ease: "Linear",
+    targets: sprite, x: b.x + dir * 12, angle: dir * 6, duration: 60, yoyo: true, repeat: 2, ease: "Linear",
     onComplete: () => { resetPose(sprite); startIdle(sprite); onDone(); },
   });
 }
