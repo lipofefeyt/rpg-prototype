@@ -1,5 +1,6 @@
 import type Phaser from "phaser";
 import { SCREEN_K } from "@/config";
+import { FIELD_H } from "@/gfx/battleLayout";
 import BATTLE_ART from "@/data/battleArt.json";
 
 /**
@@ -13,12 +14,13 @@ interface BattleArt {
   fps: number;                // of the idle frames
   px: number;                 // size of its pixels relative to a person's
   feet: number;               // where the ground is, from the top of the frame (below it for what flies)
+  footX: number; footW: number; // what touches the ground: its middle, from the middle of the frame, and its width
   bodyW: number; bodyH: number;
 }
 const ART = BATTLE_ART as Record<string, BattleArt>;
 
-/** Canvas pixels per art pixel for a person in battle. */
-const BATTLE_K = Math.max(1, Math.round((SCREEN_K * 4) / 3));
+/** Canvas pixels per art pixel for a person in battle: as large as still leaves the biggest boss below the HP panels. */
+const BATTLE_K = Math.max(1, Math.floor((FIELD_H * SCREEN_K * 0.45) / 50));
 
 export const BATTLE_SPECIES = Object.keys(ART).map(Number);
 const keyOf = (speciesId: number) => `battle-${speciesId}`;
@@ -39,21 +41,27 @@ function ensureAnims(scene: Phaser.Scene, speciesId: number): void {
 }
 
 /** Turns [sprite] into the given species, at the right size and with its feet on the sprite's position. */
-export function setFighter(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, speciesId: number): void {
+export function setFighter(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, speciesId: number, k = BATTLE_K): void {
   const a = ART[speciesId];
   if (!a) throw new Error(`setFighter: no battle art for species ${speciesId}`);
   ensureAnims(scene, speciesId);
   sprite.anims.stop();
-  sprite.setTexture(keyOf(speciesId), 0)
+  sprite.setData("footX", a.footX).setData("footW", a.footW).setData("bodyW", a.bodyW).setTexture(keyOf(speciesId), 0)
     .setOrigin(0.5, a.feet / a.h)
-    .setScale(Math.max(1, Math.round(BATTLE_K * a.px)) / SCREEN_K);
+    .setScale(Math.max(1, Math.round(k * a.px)) / SCREEN_K);
 }
 
 /** The Ranger lets arrows fly instead of running up to the enemy. */
 export const shootsFromAfar = (speciesId: number) => speciesId === 1;
 
-/** Width of the species' body on screen in logical px, for its shadow. */
-export const fighterWidth = (sprite: Phaser.GameObjects.Sprite, speciesId: number) => ART[speciesId].bodyW * sprite.scaleX;
+/** Puts [shadow] under a standing fighter's feet. */
+export function castShadow(shadow: Phaser.GameObjects.Ellipse, sprite: Phaser.GameObjects.Sprite): void {
+  const footX = sprite.getData("footX") as number, footW = sprite.getData("footW") as number;
+  shadow.setPosition(sprite.x + footX * sprite.scaleX * (sprite.flipX ? -1 : 1), sprite.y - 2).setSize(footW * sprite.scaleX + 22, 14);
+}
+
+/** Width of the fighter's body on screen in logical px. */
+export const fighterWidth = (sprite: Phaser.GameObjects.Sprite) => (sprite.getData("bodyW") as number) * Math.abs(sprite.scaleX);
 
 /** Middle of the body, whatever the empty space in its frame (what flies stands clear of the ground). */
 export const middleY = (sprite: Phaser.GameObjects.Sprite) => sprite.y + (0.5 - sprite.originY) * sprite.displayHeight;

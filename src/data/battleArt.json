@@ -8,6 +8,8 @@
   "fps": 2,
   "px": 1,
   "feet": 55,
+  "footX": -3,
+  "footW": 17,
   "bodyW": 43,
   "bodyH": 47
  },
@@ -20,6 +22,8 @@
   "fps": 2,
   "px": 1,
   "feet": 58,
+  "footX": 0,
+  "footW": 17,
   "bodyW": 32,
   "bodyH": 58
  },
@@ -32,6 +36,8 @@
   "fps": 2,
   "px": 1,
   "feet": 58,
+  "footX": -5,
+  "footW": 20,
   "bodyW": 35,
   "bodyH": 58
  },
@@ -44,6 +50,8 @@
   "fps": 2,
   "px": 1,
   "feet": 59,
+  "footX": 0,
+  "footW": 33,
   "bodyW": 33,
   "bodyH": 54
  },
@@ -56,6 +64,8 @@
   "fps": 2,
   "px": 1,
   "feet": 59,
+  "footX": 0,
+  "footW": 33,
   "bodyW": 33,
   "bodyH": 54
  },
@@ -68,6 +78,8 @@
   "fps": 2,
   "px": 1,
   "feet": 51,
+  "footX": 0,
+  "footW": 23,
   "bodyW": 23,
   "bodyH": 46
  },
@@ -80,6 +92,8 @@
   "fps": 2,
   "px": 1.25,
   "feet": 49,
+  "footX": 11,
+  "footW": 24,
   "bodyW": 45,
   "bodyH": 49
  },
@@ -92,6 +106,8 @@
   "fps": 2,
   "px": 1.25,
   "feet": 56,
+  "footX": 3,
+  "footW": 34,
   "bodyW": 42,
   "bodyH": 56
  },
@@ -104,6 +120,8 @@
   "fps": 2,
   "px": 1.25,
   "feet": 32,
+  "footX": 0,
+  "footW": 38,
   "bodyW": 63,
   "bodyH": 31
  },
@@ -116,6 +134,8 @@
   "fps": 2,
   "px": 1,
   "feet": 30,
+  "footX": -1,
+  "footW": 63,
   "bodyW": 65,
   "bodyH": 26
  },
@@ -128,6 +148,8 @@
   "fps": 2,
   "px": 1.25,
   "feet": 31,
+  "footX": -4,
+  "footW": 34,
   "bodyW": 55,
   "bodyH": 30
  },
@@ -140,6 +162,8 @@
   "fps": 5,
   "px": 1,
   "feet": 41,
+  "footX": 6,
+  "footW": 22,
   "bodyW": 36,
   "bodyH": 41
  },
@@ -152,6 +176,8 @@
   "fps": 8,
   "px": 1.5,
   "feet": 30,
+  "footX": 0,
+  "footW": 21,
   "bodyW": 21,
   "bodyH": 21
  },
@@ -164,6 +190,8 @@
   "fps": 7,
   "px": 1.75,
   "feet": 30,
+  "footX": 0,
+  "footW": 20,
   "bodyW": 20,
   "bodyH": 21
  },
@@ -176,6 +204,8 @@
   "fps": 9,
   "px": 1.5,
   "feet": 30,
+  "footX": 0,
+  "footW": 17,
   "bodyW": 17,
   "bodyH": 21
  },
@@ -188,6 +218,8 @@
   "fps": 5,
   "px": 1.5,
   "feet": 23,
+  "footX": 0,
+  "footW": 46,
   "bodyW": 46,
   "bodyH": 14
  },
@@ -200,6 +232,8 @@
   "fps": 8,
   "px": 1,
   "feet": 54,
+  "footX": 0,
+  "footW": 68,
   "bodyW": 68,
   "bodyH": 38
  },
@@ -212,6 +246,8 @@
   "fps": 2,
   "px": 1,
   "feet": 71,
+  "footX": 2,
+  "footW": 26,
   "bodyW": 31,
   "bodyH": 59
  },
@@ -224,6 +260,8 @@
   "fps": 2,
   "px": 1.25,
   "feet": 71,
+  "footX": 2,
+  "footW": 26,
   "bodyW": 31,
   "bodyH": 59
  }

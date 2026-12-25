@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { applyScreenScale, LOGICAL_W, LOGICAL_H } from "@/config";
+import { applyScreenScale, LOGICAL_W, LOGICAL_H, SCREEN_K } from "@/config";
 import { BATTLE_SPECIES, playFighterAnim, setFighter } from "@/gfx/battleSprites";
 
 const COLS = 7;
@@ -19,7 +19,7 @@ export class GalleryScene extends Phaser.Scene {
     const fighters = BATTLE_SPECIES.map((id, i) => {
       const x = Math.round((i % COLS) * cw + cw / 2), y = Math.round(Math.floor(i / COLS) * ch + ch - 16);
       const spr = this.add.sprite(x, y, "");
-      setFighter(this, spr, id);
+      setFighter(this, spr, id, Math.round((SCREEN_K * 4) / 3));
       playFighterAnim(spr, "idle");
       this.add.text(x, y + 3, `${id}`, { fontSize: "10px", color: "#ffffff", fontFamily: "monospace" }).setOrigin(0.5, 0);
       return spr;
