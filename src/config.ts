@@ -35,6 +35,8 @@ const devH = Math.max(1, Math.round(window.innerHeight * dpr));
 export const SCREEN_K = Math.max(1, Math.floor(devH / GAME_HEIGHT));
 export const LOGICAL_H = Math.max(GAME_HEIGHT, Math.floor(devH / SCREEN_K));
 export const LOGICAL_W = Math.min(MAX_LOGICAL_WIDTH, Math.max(BASE_WIDTH, Math.floor(devW / SCREEN_K)));
+/** Side margin for full-width panels: clear of the cutout on wide screens. */
+export const SIDE_INSET = LOGICAL_W > BASE_WIDTH ? SAFE_INSET_X : 8;
 export const CANVAS_W = LOGICAL_W * SCREEN_K;
 export const CANVAS_H = LOGICAL_H * SCREEN_K;
 

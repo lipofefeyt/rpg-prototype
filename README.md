@@ -58,8 +58,8 @@ writes the Windows SDK path there, and the build script supplies the WSL path th
 
 What the build does for the S25: landscape only (both directions), immersive (system bars hidden,
 swipe to peek), draws under the camera cutout, and the game canvas widens to the screen's aspect
-ratio (up to 720x320 logical px) instead of letterboxing. Battle, menu and starter screens stay
-480x320 and are centred; touch controls and dialogue keep a 24 px side inset.
+ratio (780x360 logical px) instead of letterboxing. The title, class choice and credits stay 480x320
+and are centred; everything else uses the full width with a 24 px side inset.
 
 Version numbers: `-PversionCode=2 -PversionName=1.1` (Android Studio: Settings > Build > Gradle, or
 `android/gradle.properties`).

@@ -1,4 +1,4 @@
-import { BASE_WIDTH, LOGICAL_H, LOGICAL_W, SAFE_INSET_X } from "@/config";
+import { LOGICAL_H, LOGICAL_W, SIDE_INSET as EDGE } from "@/config";
 
 /**
  * Where everything goes in a battle, in logical px. The field takes the whole width of the screen, with
@@ -6,7 +6,6 @@ import { BASE_WIDTH, LOGICAL_H, LOGICAL_W, SAFE_INSET_X } from "@/config";
  * by side on phones, text above the buttons on squarer screens).
  */
 const WIDE = LOGICAL_W >= 600;
-const EDGE = LOGICAL_W > BASE_WIDTH ? SAFE_INSET_X : 8; // clear of the camera cutout on wide screens
 const GAP = 6;
 const INNER_W = LOGICAL_W - EDGE * 2;
 
