@@ -31,6 +31,15 @@ export interface NpcDef {
   inn?: boolean;
 }
 
+/**
+ * Whether a character standing on (x, y) would overlap this NPC on screen. Characters are drawn two
+ * tiles tall, so an NPC also claims the tiles directly above and below it; bosses are about three
+ * tiles wide and claim the whole ring around them.
+ */
+export function npcClaims(npc: NpcDef, x: number, y: number): boolean {
+  return Math.abs(x - npc.tileX) <= (npc.boss ? 1 : 0) && Math.abs(y - npc.tileY) <= 1;
+}
+
 export interface SignDef {
   tileX: number;
   tileY: number;
@@ -268,7 +277,7 @@ export const ZONES: Record<string, ZoneDef> = {
     defaultSpawnY: PATH_ROW,
     npcs: [
       { id: "elder",    name: "Elder Oak",     tileX: 23, tileY: 18, facing: "right", scriptId: "npc_elder",    tint: 0xffddaa, questIds: ["rats", "scout_cave", "scout_forest", "scout_plains"] },
-      { id: "guard",    name: "Guard",         tileX: 27, tileY: 21, facing: "left",  scriptId: "npc_guard",    tint: 0xaabbff, questIds: ["crows"] },
+      { id: "guard",    name: "Guard",         tileX: 27, tileY: 22, facing: "left",  scriptId: "npc_guard",    tint: 0xaabbff, questIds: ["crows"] },
       { id: "innkeeper", name: "Innkeeper Mara", tileX: 27, tileY: 17, facing: "down", scriptId: "npc_innkeeper", tint: 0xffb0b0, inn: true },
       { id: "merchant", name: "Merchant",      tileX: 23, tileY: 23, facing: "right", scriptId: "npc_merchant", tint: 0xaaffbb, shop: "village", questIds: ["imps"] },
     ],

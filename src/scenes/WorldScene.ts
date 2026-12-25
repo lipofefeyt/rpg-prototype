@@ -2,7 +2,7 @@ import Phaser from "phaser";
 import { type Direction } from "@/types";
 import { TILE_SIZE, ANIM_BASE, MS_PER_GAME_MINUTE, TILE_GRASS, TILE_PATH, TILE_TALLGRASS, TILE_CAVE_FLOOR } from "@/constants";
 import { ENCOUNTER_RATE_MULT, FORCE_SPECIES, attachFpsOverlay, applyScreenScale, CANVAS_W, CANVAS_H, SPRITE_SCALE } from "@/config";
-import { ZONES, type ZoneDef, type NpcDef } from "@/data/zones";
+import { ZONES, npcClaims, type ZoneDef, type NpcDef } from "@/data/zones";
 import type { BattleInitData } from "@/scenes/BattleScene";
 import { SCRIPTS } from "@/data/scripts";
 import { playSfx } from "@/audio/sound";
@@ -328,8 +328,11 @@ export class WorldScene extends Phaser.Scene {
   private isWalkable(tx: number, ty: number): boolean {
     const tile = this.groundLayer.getTileAt(tx, ty);
     if (!tile) return false;
-    // NPCs are solid; a boss stops blocking once defeated.
-    if (this.currentZone.npcs.some(n => this.isNpcActive(n) && n.tileX === tx && n.tileY === ty)) return false;
+    // NPCs are solid, including the space their picture takes up; a boss stops blocking once defeated.
+    // Someone already inside that space (an older save) may walk out, but never onto the NPC itself.
+    const blocked = this.currentZone.npcs.some(n => this.isNpcActive(n) && npcClaims(n, tx, ty)
+      && (!npcClaims(n, this.tileX, this.tileY) || (n.tileX === tx && n.tileY === ty)));
+    if (blocked) return false;
     return tile.index === TILE_GRASS || tile.index === TILE_PATH
         || tile.index === TILE_TALLGRASS || tile.index === TILE_CAVE_FLOOR;
   }
@@ -373,8 +376,12 @@ export class WorldScene extends Phaser.Scene {
     const tx = this.tileX + dx;
     const ty = this.tileY + dy;
 
-    // Check NPCs
-    const npc = this.currentZone.npcs.find(n => n.tileX === tx && n.tileY === ty && this.isNpcActive(n));
+    const sign = this.currentZone.signs.find(s => s.tileX === tx && s.tileY === ty);
+
+    // Check NPCs: the one on the tile ahead, or else one whose space starts there (see npcClaims)
+    const active = this.currentZone.npcs.filter(n => this.isNpcActive(n));
+    const npc = active.find(n => n.tileX === tx && n.tileY === ty)
+      ?? (sign ? undefined : active.find(n => npcClaims(n, tx, ty)));
     if (npc?.boss) {
       this.pendingBoss = npc.boss;
       this.showDialogue(SCRIPTS[npc.scriptId] ?? [`[Missing script: ${npc.scriptId}]`], npc.name);
@@ -406,7 +413,6 @@ export class WorldScene extends Phaser.Scene {
     }
 
     // Check signs
-    const sign = this.currentZone.signs.find(s => s.tileX === tx && s.tileY === ty);
     if (sign) {
       this.showDialogue(SCRIPTS[sign.scriptId] ?? [`[Missing script: ${sign.scriptId}]`]);
     }
