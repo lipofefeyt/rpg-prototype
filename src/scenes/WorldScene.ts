@@ -1,8 +1,8 @@
 import Phaser from "phaser";
 import { type Direction } from "@/types";
-import { TILE_SIZE, ANIM_BASE, MS_PER_GAME_MINUTE, TILE_GRASS, TILE_PATH, TILE_TALLGRASS, TILE_CAVE_FLOOR } from "@/constants";
+import { TILE_SIZE, MS_PER_GAME_MINUTE, TILE_GRASS, TILE_PATH, TILE_TALLGRASS, TILE_CAVE_FLOOR } from "@/constants";
 import {
-  ENCOUNTER_RATE_MULT, FORCE_SPECIES, applyScreenScale, CANVAS_W, CANVAS_H, WORLD_K, WORLD_SPRITE_SCALE, WORLD_VIEW_W, WORLD_VIEW_H,
+  ENCOUNTER_RATE_MULT, FORCE_SPECIES, applyScreenScale, CANVAS_W, CANVAS_H, WORLD_K, WORLD_VIEW_W, WORLD_VIEW_H,
 } from "@/config";
 import { ZONES, npcClaims, type ZoneDef, type NpcDef } from "@/data/zones";
 import type { BattleInitData } from "@/scenes/BattleScene";
@@ -10,10 +10,8 @@ import { SCRIPTS } from "@/data/scripts";
 import { playSfx } from "@/audio/sound";
 import { playMusic } from "@/audio/music";
 import { createGroundImages } from "@/gfx/groundArt";
-import { ensureCharacterSheet } from "@/gfx/characterSheets";
+import { BOSS_SCALE, CHAR_SCALE, FEET_Y, heroSheet, playStanding, standFrame, walkFrame, worldSheet } from "@/gfx/worldSprites";
 import { UI_FONT } from "@/gfx/crispText";
-import { fitSpriteScale } from "@/gfx/spriteScale";
-import { CHAR_ANCHOR_Y } from "@/gfx/pixelart/characters";
 import { BOSSES, bossFlag } from "@/data/bosses";
 import { hasFlag } from "@/systems/playerState";
 import { getTouchState, type TouchState } from "@/systems/touchInput";
@@ -22,7 +20,16 @@ import {
   acceptQuest, markerFor, pickNpcQuest, progressText, recordVisit, turnInQuest,
 } from "@/systems/quests";
 
-const MOVE_DURATION = 150;
+/** Walking speed in logical px per ms (one tile in 200 ms). */
+const WALK_SPEED = TILE_SIZE / 200;
+/** After a hitch (loading, a notification...) don't make up for more than this much time at once. */
+const MAX_STEP_MS = 100;
+
+/** Rounds a logical position to whole canvas pixels, so nothing in the world shimmers as it moves. */
+const snap = (v: number) => Math.round(v * WORLD_K) / WORLD_K;
+/** Where someone standing on a tile has their feet: in its middle, near the bottom edge. */
+const footX = (tileX: number) => tileX * TILE_SIZE + TILE_SIZE / 2;
+const footY = (tileY: number) => tileY * TILE_SIZE + TILE_SIZE - 1;
 
 /** Tiles of scenery shown past a zone's edges, so the player is never under the touch controls there. */
 const EDGE_TILES = 3;
@@ -38,6 +45,8 @@ function pickByWeight<T extends { weight: number }>(pool: T[]): T {
   for (const entry of pool) { r -= entry.weight; if (r <= 0) return entry; }
   return pool[pool.length - 1];
 }
+
+const OPPOSITE: Record<Direction, Direction> = { up: "down", down: "up", left: "right", right: "left" };
 
 const DIR_DELTA: Record<Direction, { dx: number; dy: number }> = {
   up:    { dx:  0, dy: -1 },
@@ -87,8 +96,12 @@ export class WorldScene extends Phaser.Scene {
   private tileX = 0;
   private tileY = 0;
 
-  direction: Direction = "down";
-  isMoving = false;
+  private direction: Direction = "down";
+  private isMoving = false; // between two tiles, or changing zone
+  private changingZone = false;
+  private stepLeft = 0;     // logical px still to go to reach the tile being walked to
+  private walked = 0;       // logical px walked since last standing still, picks the walk frame
+  private talkingTo: { sprite: Phaser.GameObjects.Sprite; facing: Direction } | null = null;
   private dialogueLocked = false;
   private requireZRelease = false; // Z must be released before interaction re-arms
 
@@ -110,23 +123,21 @@ export class WorldScene extends Phaser.Scene {
     this.direction = resume?.direction ?? "down";
 
     // ── Player ──────────────────────────────────────────────────────────────
-    ensureCharacterSheet(this, "player");
-    this.player = this.add.sprite(
-      this.tileX * TILE_SIZE + TILE_SIZE / 2,
-      this.tileY * TILE_SIZE + TILE_SIZE / 2,
-      "player",
-      0,
-    ).setDepth(rowDepth(this.tileY)).setScale(WORLD_SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
+    this.isMoving = this.changingZone = false;
+    this.talkingTo = null;
+    const hero = heroSheet((this.game.registry.get("starterSpeciesId") as number | undefined) ?? 4);
+    this.player = this.add.sprite(footX(this.tileX), footY(this.tileY), hero, standFrame(this.direction))
+      .setDepth(rowDepth(this.tileY)).setScale(CHAR_SCALE).setOrigin(0.5, FEET_Y);
 
     // ── Zone (tilemap + NPCs) ────────────────────────────────────────────────
     this.setupZone(startZone);
     this.refreshQuestMarkers();
 
     // ── Camera ──────────────────────────────────────────────────────────────
-    // Default (centre) origin: startFollow / setBounds assume it. Zoom is about the screen centre.
-    applyScreenScale(this, false, WORLD_K);
-    this.cameras.main.startFollow(this.player, true);
-    this.cameras.main.setDeadzone(TILE_SIZE / 2, TILE_SIZE / 2);
+    // Default (centre) origin, which setBounds assumes. Phaser would round the scroll to whole logical
+    // px, a visible jerk of WORLD_K canvas pixels, so centreCamera rounds to canvas pixels instead.
+    applyScreenScale(this, false, WORLD_K).setRoundPixels(false);
+    this.centreCamera();
 
     // ── Input ────────────────────────────────────────────────────────────────
     this.cursors = this.input.keyboard!.createCursorKeys();
@@ -141,9 +152,7 @@ export class WorldScene extends Phaser.Scene {
       .map(code => this.input.keyboard!.addKey(code));
     this.touch = getTouchState(this.game);
 
-    // ── Animations ───────────────────────────────────────────────────────────
-    this.registerAnimations();
-    this.player.play(`idle-${this.direction}`);
+    this.stand();
 
     // ── Day/night overlay (fixed to screen, depth above world but below UI) ──
     // Zoom is about the canvas centre, so a scrollFactor-0 object centred on the canvas centre
@@ -156,6 +165,7 @@ export class WorldScene extends Phaser.Scene {
     // ── Global events ────────────────────────────────────────────────────────
     this.game.events.on("dialogue:done", () => {
       this.dialogueLocked = false;
+      if (this.talkingTo) { playStanding(this, this.talkingTo.sprite, this.talkingTo.facing); this.talkingTo = null; }
       this.requireZRelease = true; // won't re-arm until player releases Z
       this.refreshQuestMarkers();
       if (this.pendingBoss) { const id = this.pendingBoss; this.pendingBoss = null; this.startBossBattle(id); return; }
@@ -183,26 +193,26 @@ export class WorldScene extends Phaser.Scene {
       if (!this.actionKey.isDown) this.requireZRelease = false;
     }
 
-    const touchInteract = this.touch.actionPressed;
-    this.touch.actionPressed = false; // one-shot: consume regardless of whether we act on it
-    const touchMenu = this.touch.menuPressed;
-    this.touch.menuPressed = false;
+    if (this.changingZone) { this.touch.actionPressed = this.touch.menuPressed = false; return; }
+    if (!this.isMoving && this.handleButtons()) return;
+    this.walk(Math.min(delta, MAX_STEP_MS) * WALK_SPEED);
+  }
 
-    if (!this.isMoving && (touchMenu || this.menuKeys.some(k => Phaser.Input.Keyboard.JustDown(k)))) {
+  /** The menu and action buttons, which wait until the player is standing on a tile. True if one did something. */
+  private handleButtons(): boolean {
+    const { menuPressed, actionPressed } = this.touch;
+    this.touch.menuPressed = this.touch.actionPressed = false;
+    if (menuPressed || this.menuKeys.some(k => Phaser.Input.Keyboard.JustDown(k))) {
+      this.stand();
       this.openMenu("pause");
-      return;
+      return true;
     }
-
-    if (!this.requireZRelease && !this.isMoving
-        && (Phaser.Input.Keyboard.JustDown(this.actionKey) || touchInteract)) {
+    if (!this.requireZRelease && (Phaser.Input.Keyboard.JustDown(this.actionKey) || actionPressed)) {
+      this.stand();
       this.tryInteract();
-      return;
+      return true;
     }
-
-    if (!this.isMoving) {
-      const dir = this.readInput();
-      if (dir) this.tryStep(dir);
-    }
+    return false;
   }
 
   // ── Zone management ───────────────────────────────────────────────────────
@@ -248,7 +258,8 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private transitionToZone(targetId: string, spawnX: number, spawnY: number): void {
-    this.isMoving = true; // block input during transition
+    this.isMoving = this.changingZone = true; // block input during transition
+    this.stand();
     playSfx(this, "door");
     this.cameras.main.fadeOut(200, 0, 0, 0);
     this.cameras.main.once("camerafadeoutcomplete", () => {
@@ -256,15 +267,11 @@ export class WorldScene extends Phaser.Scene {
       this.refreshQuestMarkers();
       this.tileX = spawnX;
       this.tileY = spawnY;
-      this.player.setPosition(
-        this.tileX * TILE_SIZE + TILE_SIZE / 2,
-        this.tileY * TILE_SIZE + TILE_SIZE / 2,
-      );
-      this.player.setDepth(rowDepth(this.tileY));
-      this.player.play(`idle-${this.direction}`, true);
+      this.player.setPosition(footX(this.tileX), footY(this.tileY)).setDepth(rowDepth(this.tileY));
+      this.centreCamera();
       this.cameras.main.fadeIn(200, 0, 0, 0);
       this.cameras.main.once("camerafadeincomplete", () => {
-        this.isMoving = false;
+        this.isMoving = this.changingZone = false;
         autosave(this.game, this.getSaveState());
         const visitMsgs = recordVisit(this.game, targetId);
         if (visitMsgs.length) { this.showDialogue(visitMsgs); this.refreshQuestMarkers(); }
@@ -298,31 +305,10 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private spawnNpc(def: NpcDef): Phaser.GameObjects.Sprite {
-    if (def.boss) {
-      // Bosses reuse their battle art, scaled down to a 2-tile-tall presence in the world.
-      const bossKey = `creature-front-${BOSSES[def.boss].speciesId}`;
-      const boss = this.add.sprite(
-        def.tileX * TILE_SIZE + TILE_SIZE / 2,
-        def.tileY * TILE_SIZE + TILE_SIZE,
-        bossKey,
-      ).setScale(fitSpriteScale(this, bossKey, 34)).setOrigin(0.5, 0.9).setDepth(rowDepth(def.tileY));
-      boss.setVisible(this.isNpcActive(def));
-      return boss;
-    }
-    ensureCharacterSheet(this, `npc-${def.id}`);
-    const spr = this.add.sprite(
-      def.tileX * TILE_SIZE + TILE_SIZE / 2,
-      def.tileY * TILE_SIZE + TILE_SIZE / 2,
-      `npc-${def.id}`,
-      ANIM_BASE[def.facing],
-    ).setDepth(rowDepth(def.tileY)).setScale(WORLD_SPRITE_SCALE).setOrigin(0.5, CHAR_ANCHOR_Y);
-    // Subtle idle bob, desynced per NPC so a town doesn't move in lockstep.
-    const bob = this.tweens.add({
-      targets: spr, y: spr.y - 1, duration: 650, delay: Math.random() * 700,
-      yoyo: true, repeat: -1, ease: "Sine.easeInOut",
-    });
-    spr.once("destroy", () => bob.stop());
-    return spr;
+    const spr = this.add.sprite(footX(def.tileX), footY(def.tileY), worldSheet(def.id))
+      .setDepth(rowDepth(def.tileY)).setScale(def.boss ? BOSS_SCALE : CHAR_SCALE).setOrigin(0.5, FEET_Y);
+    playStanding(this, spr, def.facing);
+    return spr.setVisible(this.isNpcActive(def));
   }
 
   // ── Movement ──────────────────────────────────────────────────────────────
@@ -347,36 +333,68 @@ export class WorldScene extends Phaser.Scene {
         || tile.index === TILE_TALLGRASS || tile.index === TILE_CAVE_FLOOR;
   }
 
-  private tryStep(dir: Direction): void {
+  /** Starts walking to the next tile in [dir], or just turns that way if something is there. */
+  private tryStep(dir: Direction): boolean {
     this.direction = dir;
-    this.player.play(`idle-${dir}`, true);
-
     const { dx, dy } = DIR_DELTA[dir];
-    const nx = this.tileX + dx;
-    const ny = this.tileY + dy;
-
-    if (!this.isWalkable(nx, ny)) return;
-
-    this.tileX = nx;
-    this.tileY = ny;
+    if (!this.isWalkable(this.tileX + dx, this.tileY + dy)) return false;
+    this.tileX += dx;
+    this.tileY += dy;
     this.isMoving = true;
+    this.stepLeft = TILE_SIZE;
     this.player.setDepth(rowDepth(this.tileY));
-    this.player.play(`walk-${dir}`, true);
+    return true;
+  }
 
-    this.tweens.add({
-      targets: this.player,
-      x: this.tileX * TILE_SIZE + TILE_SIZE / 2,
-      y: this.tileY * TILE_SIZE + TILE_SIZE / 2,
-      duration: MOVE_DURATION,
-      ease: "Linear",
-      onComplete: () => {
+  /**
+   * Moves the player on by [px], starting the next tile with whatever is left over from the last:
+   * while a direction is held the speed never changes and the walk cycle never restarts.
+   */
+  private walk(px: number): void {
+    while (px > 0) {
+      if (!this.isMoving) {
+        const dir = this.readInput();
+        if (!dir || !this.tryStep(dir)) { this.stand(); return; }
+      }
+      const go = Math.min(px, this.stepLeft);
+      px -= go;
+      this.stepLeft -= go;
+      this.walked += go;
+      if (this.stepLeft <= 0) {
         this.isMoving = false;
-        this.player.play(`idle-${this.direction}`, true);
-        this.checkTransition();
-        this.checkEncounter();
-        autosave(this.game, this.getSaveState());
-      },
-    });
+        if (this.arrive()) return;
+        if (this.touch.menuPressed || this.touch.actionPressed) break; // answered next frame, on this tile
+      }
+    }
+    const { dx, dy } = DIR_DELTA[this.direction];
+    this.player.anims.stop();
+    this.player.setFrame(walkFrame(this.direction, this.walked))
+      .setPosition(snap(footX(this.tileX) - dx * this.stepLeft), snap(footY(this.tileY) - dy * this.stepLeft));
+    this.centreCamera();
+  }
+
+  /** Stops on the current tile. */
+  private stand(): void {
+    this.walked = 0;
+    this.player.setPosition(footX(this.tileX), footY(this.tileY));
+    playStanding(this, this.player, this.direction);
+    this.centreCamera();
+  }
+
+  /** What happens on reaching a tile. True if the walk ends here (another zone, or a fight). */
+  private arrive(): boolean {
+    if (this.checkTransition()) return true;
+    const fight = this.checkEncounter();
+    autosave(this.game, this.getSaveState());
+    if (fight) this.stand();
+    return fight;
+  }
+
+  /** Keeps the player in the middle of the screen, except near the zone's edges. */
+  private centreCamera(): void {
+    const cam = this.cameras.main;
+    const midY = this.player.y - TILE_SIZE / 2 + 1; // the middle of the tile, not the feet
+    cam.setScroll(snap(cam.clampX(this.player.x - cam.width / 2)), snap(cam.clampY(midY - cam.height / 2)));
   }
 
   // ── Interaction ───────────────────────────────────────────────────────────
@@ -398,6 +416,9 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
     if (npc) {
+      const sprite = this.activeNpcs[this.currentZone.npcs.indexOf(npc)];
+      this.talkingTo = { sprite, facing: npc.facing };
+      playStanding(this, sprite, OPPOSITE[this.direction]); // they look at whoever is talking to them
       // Shops and inns open after the dialogue - including when the NPC also has a quest to talk about.
       if (npc.shop) { this.pendingMenu = "shop"; this.pendingShop = npc.shop; }
       if (npc.inn) this.pendingMenu = "inn";
@@ -436,7 +457,7 @@ export class WorldScene extends Phaser.Scene {
       const spr = this.activeNpcs[i];
       const mark = markerFor(this.game, def.questIds) ?? (def.inn ? "INN" : null);
       if (!spr || !mark) return;
-      const t = this.add.text(spr.x, spr.y - 27, mark, {
+      const t = this.add.text(spr.x, spr.y - 36, mark, {
         // whole font pixels at the world's zoom (see gfx/crispText.ts for the 16px grid)
         fontSize: `${(16 * (mark === "INN" ? 2 : 3)) / WORLD_K}px`, fontFamily: UI_FONT, resolution: WORLD_K,
         color: mark === "!" ? "#ffdd44" : mark === "?" ? "#66ddff" : "#ffaa77", stroke: "#000000", strokeThickness: 3,
@@ -461,11 +482,12 @@ export class WorldScene extends Phaser.Scene {
 
   // ── Wild encounters ───────────────────────────────────────────────────────
 
-  private checkEncounter(): void {
+  /** True if a wild monster attacks. */
+  private checkEncounter(): boolean {
     const tile = this.groundLayer.getTileAt(this.tileX, this.tileY);
-    if (tile?.index !== TILE_TALLGRASS) return;
+    if (tile?.index !== TILE_TALLGRASS) return false;
     const pool = this.currentZone.encounterPool;
-    if (!pool.length || Math.random() > this.currentZone.encounterRate * ENCOUNTER_RATE_MULT) return;
+    if (!pool.length || Math.random() > this.currentZone.encounterRate * ENCOUNTER_RATE_MULT) return false;
 
     const entry = FORCE_SPECIES.length
       ? { speciesId: FORCE_SPECIES[this.forcedCount++ % FORCE_SPECIES.length], minLevel: 3, maxLevel: 5, weight: 1 }
@@ -481,15 +503,18 @@ export class WorldScene extends Phaser.Scene {
     this.scene.pause("UIScene");
     this.scene.launch("BattleScene", initData);
     this.scene.pause();
+    return true;
   }
 
   // ── Zone transitions ──────────────────────────────────────────────────────
 
-  private checkTransition(): void {
+  /** True if this tile leads to another zone. */
+  private checkTransition(): boolean {
     const t = this.currentZone.transitions.find(
       tr => tr.tileX === this.tileX && tr.tileY === this.tileY,
     );
     if (t) this.transitionToZone(t.targetZoneId, t.spawnX, t.spawnY);
+    return !!t;
   }
 
   // ── Day/night ─────────────────────────────────────────────────────────────
@@ -525,30 +550,5 @@ export class WorldScene extends Phaser.Scene {
     const b = Math.round(Phaser.Math.Linear(prev.b, next.b, t));
     const alpha = Phaser.Math.Linear(prev.alpha, next.alpha, t);
     this.dayNightOverlay.setFillStyle(Phaser.Display.Color.GetColor(r, g, b), alpha);
-  }
-
-  // ── Animations ────────────────────────────────────────────────────────────
-
-  private registerAnimations(): void {
-    const dirs: Direction[] = ["down", "up", "left", "right"];
-    for (const dir of dirs) {
-      const b = ANIM_BASE[dir];
-      if (!this.anims.exists(`walk-${dir}`)) {
-        this.anims.create({
-          key: `walk-${dir}`,
-          frames: this.anims.generateFrameNumbers("player", { frames: [b, b + 1, b, b + 2] }),
-          frameRate: 8,
-          repeat: -1,
-        });
-      }
-      if (!this.anims.exists(`idle-${dir}`)) {
-        this.anims.create({
-          key: `idle-${dir}`,
-          frames: this.anims.generateFrameNumbers("player", { start: b, end: b }),
-          frameRate: 1,
-          repeat: 0,
-        });
-      }
-    }
   }
 }

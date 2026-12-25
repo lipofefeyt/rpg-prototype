@@ -1,24 +1,22 @@
 import Phaser from "phaser";
 import { playSfx } from "@/audio/sound";
+import { middleY, playFighterAnim } from "@/gfx/battleSprites";
 
 /**
- * Tween-based sprite animation for battle sprites. The art is static (one frame per
- * pose), so motion is built from squash/stretch, lunges and projectiles - this works
- * for every hero and monster without extra frames.
+ * Battle movements. Each fighter has idle and attack frames (gfx/battleSprites.ts); lunges, recoil
+ * and projectiles are tweens on top of them.
  *
- * All functions expect the sprite to use origin (0.5, 1) (feet on the ground) and to
- * have its resting position stored via `anchor()`. Only one "action" runs per sprite
- * at a time: actions stop the idle loop first and `resumeIdle()` it afterwards.
+ * All functions expect the sprite to stand with its origin on the ground and to have its resting
+ * position stored via `anchor()`. Only one "action" runs per sprite at a time: actions stop the
+ * idle loop first and `startIdle()` it afterwards.
  */
 
-const IDLE_KEY = "idleTween";
-
 /** Remembers the sprite's resting pose so actions can always return to it. */
-export function anchor(sprite: Phaser.GameObjects.Image): void {
+export function anchor(sprite: Phaser.GameObjects.Sprite): void {
   sprite.setData("baseX", sprite.x).setData("baseY", sprite.y).setData("baseScale", sprite.scaleX);
 }
 
-function base(sprite: Phaser.GameObjects.Image) {
+function base(sprite: Phaser.GameObjects.Sprite) {
   return {
     x: sprite.getData("baseX") as number,
     y: sprite.getData("baseY") as number,
@@ -26,59 +24,38 @@ function base(sprite: Phaser.GameObjects.Image) {
   };
 }
 
-function resetPose(sprite: Phaser.GameObjects.Image): void {
+function resetPose(sprite: Phaser.GameObjects.Sprite): void {
   const b = base(sprite);
   sprite.setPosition(b.x, b.y).setScale(b.s).setAngle(0).setAlpha(1);
 }
 
-/** Gentle breathing loop (slow squash/stretch). `phase` desyncs sprites from each other. */
-export function startIdle(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, opts: { period?: number; amount?: number } = {}): void {
+/** The idle frames: breathing, or beating wings. */
+export function startIdle(sprite: Phaser.GameObjects.Sprite): void {
   stopIdle(sprite);
-  const b = base(sprite);
-  const amount = opts.amount ?? 0.045;
-  const tween = scene.tweens.add({
-    targets: sprite,
-    scaleY: b.s * (1 + amount),
-    scaleX: b.s * (1 - amount * 0.5),
-    duration: opts.period ?? 850,
-    delay: Math.random() * 400,
-    yoyo: true,
-    repeat: -1,
-    ease: "Sine.easeInOut",
-  });
-  sprite.setData(IDLE_KEY, tween);
+  playFighterAnim(sprite, "idle");
 }
 
-export function stopIdle(sprite: Phaser.GameObjects.Image): void {
-  // Kill every tween on the sprite (not just the idle loop) so a new action can never
-  // fight a leftover one for control of the same properties.
-  sprite.setData(IDLE_KEY, undefined);
+export function stopIdle(sprite: Phaser.GameObjects.Sprite): void {
+  // Kill every tween on the sprite so a new action can never fight a leftover one for control
+  // of the same properties.
   sprite.scene?.tweens.killTweensOf(sprite);
-  if (sprite.getData("baseX") !== undefined) {
-    const b = base(sprite);
-    sprite.setScale(b.s);
-  }
+  sprite.anims.stop();
+  if (sprite.getData("baseX") !== undefined) sprite.setScale(base(sprite).s);
 }
 
-/** Slide in from off-screen (dir -1 = from the left, +1 = from the right) with a landing squash. */
-export function playEntrance(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, dir: -1 | 1, onDone?: () => void): void {
-  stopIdle(sprite);
+/** Slide in from off-screen (dir -1 = from the left, +1 = from the right). */
+export function playEntrance(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, dir: -1 | 1, onDone?: () => void): void {
+  startIdle(sprite);
   const b = base(sprite);
   sprite.setPosition(b.x + dir * 120, b.y).setAlpha(0);
   scene.tweens.add({
     targets: sprite, x: b.x, alpha: 1, duration: 420, ease: "Cubic.easeOut",
-    onComplete: () => {
-      // landing squash
-      scene.tweens.add({
-        targets: sprite, scaleY: b.s * 0.88, scaleX: b.s * 1.1, duration: 90, yoyo: true, ease: "Quad.easeOut",
-        onComplete: () => { resetPose(sprite); startIdle(scene, sprite); onDone?.(); },
-      });
-    },
+    onComplete: () => { resetPose(sprite); onDone?.(); },
   });
 }
 
 /** Pop-in used when a new fighter is sent into battle. */
-export function playSendIn(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image): void {
+export function playSendIn(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite): void {
   stopIdle(sprite);
   resetPose(sprite);
   sprite.setVisible(true);
@@ -87,7 +64,7 @@ export function playSendIn(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image
   sprite.setScale(b.s * 0.2).setAlpha(0.2);
   scene.tweens.add({
     targets: sprite, scaleX: b.s, scaleY: b.s, alpha: 1, duration: 260, ease: "Back.easeOut",
-    onComplete: () => { resetPose(sprite); startIdle(scene, sprite); },
+    onComplete: () => { resetPose(sprite); startIdle(sprite); },
   });
 }
 
@@ -99,12 +76,12 @@ export interface AttackOpts {
   /** Projectile / flash colour for casts. */
   color: number;
   /** Target sprite (for projectile aim). */
-  target: Phaser.GameObjects.Image;
+  target: Phaser.GameObjects.Sprite;
 }
 
 /** Plays the attacker's animation; [onImpact] fires at the moment the hit lands, [onDone] when the attacker has settled. */
 export function playAttack(
-  scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, opts: AttackOpts,
+  scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, opts: AttackOpts,
   onImpact: () => void, onDone: () => void,
 ): void {
   stopIdle(sprite);
@@ -112,43 +89,41 @@ export function playAttack(
   const b = base(sprite);
 
   const settle = () => {
+    playFighterAnim(sprite, "recover", 240);
     scene.tweens.add({
-      targets: sprite, x: b.x, y: b.y, scaleX: b.s, scaleY: b.s, angle: 0, duration: 160, ease: "Quad.easeOut",
-      onComplete: () => { resetPose(sprite); startIdle(scene, sprite); onDone(); },
+      targets: sprite, x: b.x, y: b.y, duration: 240, ease: "Quad.easeInOut",
+      onComplete: () => { resetPose(sprite); startIdle(sprite); onDone(); },
     });
   };
 
   if (opts.style === "melee") {
-    // wind up (pull back + crouch) -> dash through -> impact -> return
+    // step back -> dash in while swinging -> impact -> return
     scene.tweens.add({
-      targets: sprite, x: b.x - opts.dir * 10, scaleY: b.s * 0.9, scaleX: b.s * 1.06, duration: 130, ease: "Quad.easeOut",
+      targets: sprite, x: b.x - opts.dir * 10, duration: 140, ease: "Quad.easeOut",
       onComplete: () => {
         playSfx(scene, "swing");
+        playFighterAnim(sprite, "swing", 260);
         scene.tweens.add({
-          targets: sprite, x: b.x + opts.dir * 52, scaleY: b.s, scaleX: b.s * 0.96, duration: 110, ease: "Cubic.easeIn",
-          onComplete: () => { onImpact(); scene.time.delayedCall(120, settle); },
+          targets: sprite, x: b.x + opts.dir * 60, duration: 230, ease: "Cubic.easeIn",
+          onComplete: () => { onImpact(); scene.time.delayedCall(140, settle); },
         });
       },
     });
     return;
   }
 
-  // cast: rise + glow, then a projectile flies to the target
+  // cast: the casting (or bow-drawing) frames with a growing glow, then a projectile flies to the target
   playSfx(scene, "cast");
-  const glow = scene.add.circle(sprite.x, sprite.y - sprite.displayHeight * 0.5, 6, opts.color, 0.9).setDepth(sprite.depth + 1);
+  playFighterAnim(sprite, "swing", 420);
+  const glow = scene.add.circle(sprite.x + opts.dir * 14, middleY(sprite), 3, opts.color, 0.9).setDepth(sprite.depth + 1);
   scene.tweens.add({
-    targets: sprite, y: b.y - 6, scaleY: b.s * 1.08, scaleX: b.s * 0.95, duration: 220, ease: "Sine.easeOut",
-  });
-  scene.tweens.add({
-    targets: glow, scale: 2.2, duration: 220, ease: "Sine.easeOut",
+    targets: glow, scale: 3, duration: 420, ease: "Sine.easeIn",
     onComplete: () => {
-      const tx = opts.target.x;
-      const ty = opts.target.y - opts.target.displayHeight * 0.5;
       scene.tweens.add({
-        targets: glow, x: tx, y: ty, scale: 1.4, duration: 240, ease: "Quad.easeIn",
+        targets: glow, x: opts.target.x, y: middleY(opts.target), scale: 2.2, duration: 240, ease: "Quad.easeIn",
         onComplete: () => {
           // impact burst
-          scene.tweens.add({ targets: glow, scale: 4, alpha: 0, duration: 200, onComplete: () => glow.destroy() });
+          scene.tweens.add({ targets: glow, scale: 8, alpha: 0, duration: 200, onComplete: () => glow.destroy() });
           onImpact();
           settle();
         },
@@ -158,7 +133,7 @@ export function playAttack(
 }
 
 /** Self-targeted / status move: a quick pulse with a colour ring. */
-export function playBuff(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, color: number, onDone: () => void): void {
+export function playBuff(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, color: number, onDone: () => void): void {
   stopIdle(sprite);
   resetPose(sprite);
   const b = base(sprite);
@@ -166,12 +141,12 @@ export function playBuff(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, 
   scene.tweens.add({ targets: ring, scaleX: 3.2, scaleY: 2.4, alpha: 0, duration: 380, ease: "Quad.easeOut", onComplete: () => ring.destroy() });
   scene.tweens.add({
     targets: sprite, scaleY: b.s * 1.12, scaleX: b.s * 0.94, duration: 160, yoyo: true, repeat: 1, ease: "Sine.easeInOut",
-    onComplete: () => { resetPose(sprite); startIdle(scene, sprite); onDone(); },
+    onComplete: () => { resetPose(sprite); startIdle(sprite); onDone(); },
   });
 }
 
 /** Recoil + flash when hit (replaces the plain shake). */
-export function playHit(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, dir: -1 | 1, onDone: () => void): void {
+export function playHit(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, dir: -1 | 1, onDone: () => void): void {
   stopIdle(sprite);
   resetPose(sprite);
   const b = base(sprite);
@@ -179,12 +154,12 @@ export function playHit(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, d
   scene.time.delayedCall(70, () => sprite.clearTint());
   scene.tweens.add({
     targets: sprite, x: b.x + dir * 8, angle: dir * 6, duration: 60, yoyo: true, repeat: 2, ease: "Linear",
-    onComplete: () => { resetPose(sprite); startIdle(scene, sprite); onDone(); },
+    onComplete: () => { resetPose(sprite); startIdle(sprite); onDone(); },
   });
 }
 
 /** Knocked out: sink, fade and flatten. */
-export function playFaint(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, onDone: () => void): void {
+export function playFaint(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, onDone: () => void): void {
   playSfx(scene, "faint");
   stopIdle(sprite);
   resetPose(sprite);
@@ -196,7 +171,7 @@ export function playFaint(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image,
 }
 
 /** Tamed by a charm: the monster shrinks into a glowing mote. */
-export function playTamed(scene: Phaser.Scene, sprite: Phaser.GameObjects.Image, onDone: () => void): void {
+export function playTamed(scene: Phaser.Scene, sprite: Phaser.GameObjects.Sprite, onDone: () => void): void {
   playSfx(scene, "charm");
   stopIdle(sprite);
   resetPose(sprite);

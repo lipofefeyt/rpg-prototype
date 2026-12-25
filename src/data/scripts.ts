@@ -72,10 +72,10 @@ export const SCRIPTS: Record<string, string[]> = {
   ],
   npc_scout: [
     "I watch the camp from here. Grukk's warband\ngrows bolder every week.",
-    "The plains are wide, but all roads east lead to\nhis axe.",
+    "The plains are wide, but all roads east lead to\nhis mace.",
   ],
   boss_grukk_intro: [
-    "A towering warlord looms over a ring of stolen\ncarts, a great axe across his shoulders.",
+    "A towering warlord looms over a ring of stolen\ncarts, a great mace in his fist.",
     "\"Another little hero wants my head? Come, then.\nGrukk likes a challenge!\"",
   ],
   sign_plains_outpost: [

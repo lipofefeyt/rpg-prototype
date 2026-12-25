@@ -122,12 +122,14 @@ export class TitleScene extends Phaser.Scene {
 
   private showMainMenu(save: SaveData | undefined, selected = 0): void {
     const newGame = () => this.go("StarterScene");
+    const credits = { label: "CREDITS", action: () => this.go("CreditsScene") };
     this.setMenu(save
       ? [
           { label: "CONTINUE", action: () => this.go("WorldScene", save) },
           { label: "NEW GAME", action: () => { playSfx(this, "select"); this.confirmNewGame(save); } },
+          credits,
         ]
-      : [{ label: "START", action: newGame }], selected);
+      : [{ label: "START", action: newGame }, credits], selected);
   }
 
   /** There is one save slot and a new game overwrites it, so say what would be lost and ask. */
@@ -187,7 +189,7 @@ export class TitleScene extends Phaser.Scene {
     });
   }
 
-  private go(next: "WorldScene" | "StarterScene", save?: SaveData): void {
+  private go(next: "WorldScene" | "StarterScene" | "CreditsScene", save?: SaveData): void {
     if (this.leaving) return;
     this.leaving = true;
     playSfx(this, "select");

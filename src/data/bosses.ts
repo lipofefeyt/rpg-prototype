@@ -62,7 +62,7 @@ export const BOSSES: Record<string, BossDef> = {
     level: 18,
     hpMult: 1.65,
     atkMult: 0.6,
-    intro: "Warlord Grukk hefts his axe and bellows a challenge!",
+    intro: "Warlord Grukk hefts his mace and bellows a challenge!",
     enrageAt: 0.5,
     enrageMult: 1.25,
     enrageMsg: "Grukk roars and swings wild - he's seeing red!",
