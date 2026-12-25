@@ -11,6 +11,7 @@ import {
 } from "@/systems/battleRules";
 import { ITEMS } from "@/data/items";
 import { playSfx } from "@/audio/sound";
+import { playMusic } from "@/audio/music";
 import type { SfxName } from "@/audio/sfx";
 import { MAX_PARTY_SIZE, blackout, setFlag, addGold, addToInventory, getParty, setParty, getInventory, setInventory } from "@/systems/playerState";
 import { autosave } from "@/systems/saveLoad";
@@ -141,6 +142,8 @@ export class BattleScene extends Phaser.Scene {
     this.wildStages = newStages();
     this.pcStages = newStages();
     this.wild = this.boss ? makeBoss(this.boss) : makeBattleCreature(wildSpeciesId, wildLevel);
+
+    playMusic(this, this.boss ? "boss" : "battle");
 
     this.party = getParty(this.game);
     if (this.party.length === 0) {
@@ -707,14 +710,15 @@ export class BattleScene extends Phaser.Scene {
     playFaint(this, this.pcSprite, () => {
       this.showMsg(`${this.pc.name} is knocked out!`, () => {
         const hasReserve = this.party.some((c, i) => i !== this.activeIndex && c.currentHp > 0);
-        if (hasReserve) this.enterPartySelect(true);
-        else this.showMsg({ text: "Your party has fallen!", sfx: "defeat" }, () => {
-        const lost = blackout(this.game);
-        this.showMsg(
-          lost > 0 ? `You come to, healed but ${lost} gold poorer.` : "You come to, healed and ready to try again.",
-          () => this.exitBattle(),
-        );
-      });
+        if (hasReserve) { this.enterPartySelect(true); return; }
+        playMusic(this, null);
+        this.showMsg({ text: "Your party has fallen!", sfx: "defeat" }, () => {
+          const lost = blackout(this.game);
+          this.showMsg(
+            lost > 0 ? `You come to, healed but ${lost} gold poorer.` : "You come to, healed and ready to try again.",
+            () => this.exitBattle(),
+          );
+        });
       });
     });
   }
@@ -725,6 +729,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private onBossFaint(boss: BossDef) {
+    playMusic(this, null);
     playFaint(this, this.wildSprite, () => {
       this.showMsg({ text: boss.defeatMsg, sfx: "bossVictory" }, () => {
         const levelMsgs = gainExp(this.pc, boss.rewardExp);
@@ -750,6 +755,7 @@ export class BattleScene extends Phaser.Scene {
 
   private onWildFaint() {
     if (this.boss) { this.onBossFaint(this.boss); return; }
+    playMusic(this, null);
     playFaint(this, this.wildSprite, () => {
       this.showMsg({ text: `The wild ${this.wild.name} is defeated!`, sfx: "victory" }, () => {
         const sp = SPECIES[this.wild.speciesId];
@@ -802,6 +808,7 @@ export class BattleScene extends Phaser.Scene {
           this.showMsg({ text: `${this.wild.name} broke free of the charm!`, sfx: "brokeFree" }, () => this.spendTurn());
           return;
         }
+        playMusic(this, null);
         this.tweens.add({ targets: charm, y: charm.y - 18, alpha: 0, duration: 450 });
         if (this.party.length < MAX_PARTY_SIZE) {
           this.party.push(this.wild);

@@ -10,14 +10,14 @@ import { SFX, renderSfx, type SfxName } from "@/audio/sfx";
 const SETTING_KEY = "soundOn"; // kept apart from the save, so NEW GAME doesn't reset it
 const MIN_GAP_MS = 30;         // the same effect twice within this is one sound
 
-// Tracked here because Phaser's `sound.mute` still reads the old value right after it is set
-// (the change is scheduled on the audio thread).
+// Effects only; music has its own switch (audio/music.ts).
 let soundOn = true;
 
 const buffers = new Map<SfxName, AudioBuffer>();
 const lastPlayed = new Map<SfxName, number>();
 
-function webAudio(game: Phaser.Game): Phaser.Sound.WebAudioSoundManager | null {
+/** Phaser's Web Audio manager, or null where audio is unavailable. */
+export function webAudio(game: Phaser.Game): Phaser.Sound.WebAudioSoundManager | null {
   const manager = game.sound;
   return "context" in manager && "destination" in manager ? (manager as Phaser.Sound.WebAudioSoundManager) : null;
 }
@@ -66,15 +66,13 @@ export function isSoundOn(): boolean {
   return soundOn;
 }
 
-export function setSoundOn(game: Phaser.Game, on: boolean): void {
+export function setSoundOn(on: boolean): void {
   soundOn = on;
-  game.sound.mute = !on;
   Preferences.set({ key: SETTING_KEY, value: on ? "1" : "0" }).catch(() => { /* best effort */ });
 }
 
 /** Applies the stored on/off choice (default on). */
-export async function loadSoundSetting(game: Phaser.Game): Promise<void> {
+export async function loadSoundSetting(): Promise<void> {
   const { value } = await Preferences.get({ key: SETTING_KEY });
   soundOn = value !== "0";
-  game.sound.mute = !soundOn;
 }

@@ -1,4 +1,5 @@
 import { type Direction } from "@/types";
+import type { TrackName } from "@/audio/tracks";
 import {
   TILE_GRASS as G, TILE_TREE as T, TILE_PATH as P, TILE_WATER as W,
   TILE_TALLGRASS as TG, TILE_CAVE_FLOOR as CF,
@@ -53,6 +54,7 @@ export interface EncounterEntry {
 
 export interface ZoneDef {
   id: string;
+  music: TrackName;
   cols: number;
   rows: number;
   mapData: number[][];
@@ -258,6 +260,7 @@ function buildPlains(): Grid {
 export const ZONES: Record<string, ZoneDef> = {
   overworld: {
     id: "overworld",
+    music: "town",
     cols: MAP_COLS,
     rows: MAP_ROWS,
     mapData: buildOverworld(),
@@ -294,6 +297,7 @@ export const ZONES: Record<string, ZoneDef> = {
 
   cave: {
     id: "cave",
+    music: "cave",
     cols: CAVE_COLS,
     rows: CAVE_ROWS,
     mapData: buildCave(),
@@ -315,6 +319,7 @@ export const ZONES: Record<string, ZoneDef> = {
 
   seaside: {
     id: "seaside",
+    music: "town",
     cols: SEASIDE_COLS,
     rows: SEASIDE_ROWS,
     mapData: buildSeaside(),
@@ -341,6 +346,7 @@ export const ZONES: Record<string, ZoneDef> = {
   },
   forest: {
     id: "forest",
+    music: "wild",
     cols: FOREST_COLS,
     rows: FOREST_ROWS,
     mapData: buildForest(),
@@ -366,6 +372,7 @@ export const ZONES: Record<string, ZoneDef> = {
   },
   plains: {
     id: "plains",
+    music: "wild",
     cols: PLAINS_COLS,
     rows: PLAINS_ROWS,
     mapData: buildPlains(),

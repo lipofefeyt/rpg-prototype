@@ -6,6 +6,7 @@ import { ZONES, type ZoneDef, type NpcDef } from "@/data/zones";
 import type { BattleInitData } from "@/scenes/BattleScene";
 import { SCRIPTS } from "@/data/scripts";
 import { playSfx } from "@/audio/sound";
+import { playMusic } from "@/audio/music";
 import { createGroundImages } from "@/gfx/groundArt";
 import { fitSpriteScale } from "@/gfx/spriteScale";
 import { CHAR_ANCHOR_Y } from "@/gfx/pixelart/characters";
@@ -151,7 +152,7 @@ export class WorldScene extends Phaser.Scene {
       if (this.pendingMenu) { const mode = this.pendingMenu; this.pendingMenu = null; this.openMenu(mode, this.pendingShop); }
     }, this);
     // Returning from the menu: don't let the Z/X that closed it trigger an interaction.
-    this.events.on(Phaser.Scenes.Events.RESUME, () => { this.requireZRelease = true; this.refreshQuestMarkers(); this.refreshBosses(); });
+    this.events.on(Phaser.Scenes.Events.RESUME, () => { playMusic(this, this.currentZone.music); this.requireZRelease = true; this.refreshQuestMarkers(); this.refreshBosses(); });
 
     this.scene.launch("UIScene");
     attachFpsOverlay(this);
@@ -199,6 +200,7 @@ export class WorldScene extends Phaser.Scene {
 
   private setupZone(zone: ZoneDef): void {
     this.currentZone = zone;
+    playMusic(this, zone.music);
 
     // Tear down previous zone
     if (this.tilemap) this.tilemap.destroy();

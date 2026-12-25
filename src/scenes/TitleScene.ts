@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { playSfx } from "@/audio/sound";
+import { playMusic } from "@/audio/music";
 import { drawPanel } from "@/gfx/panel";
 import { BASE_WIDTH, GAME_HEIGHT, ART_GALLERY, centerFixedLayout, attachFpsOverlay } from "@/config";
 import { applySaveToRegistry, type SaveData } from "@/systems/saveLoad";
@@ -32,6 +33,7 @@ export class TitleScene extends Phaser.Scene {
 
   create() {
     if (ART_GALLERY) { this.scene.start("GalleryScene"); return; }
+    playMusic(this, "town");
     this.selected = 0;
     this.canInput = false;
     this.leaving = false;

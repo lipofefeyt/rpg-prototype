@@ -14,6 +14,7 @@ import { QUESTS, QUEST_ORDER } from "@/data/quests";
 import { getQuestLog, progressText, rewardText } from "@/systems/quests";
 import type { WorldScene } from "@/scenes/WorldScene";
 import { isSoundOn, playSfx, setSoundOn } from "@/audio/sound";
+import { isMusicOn, setMusicOn } from "@/audio/music";
 import type { SfxName } from "@/audio/sfx";
 import { centerFixedLayout } from "@/config";
 
@@ -264,7 +265,8 @@ export class MenuScene extends Phaser.Scene {
         { label: "Equipment", sub: "gear up your party", act: () => this.push(() => this.partyPicker()) },
         { label: "Quests", sub: this.questSummary(), act: () => this.push(() => this.questLog()) },
         { label: "Pack", sub: "items & spare gear", act: () => this.push(() => this.pack()) },
-        { label: "Sound", sub: isSoundOn() ? "on" : "off", act: () => { setSoundOn(this.game, !isSoundOn()); playSfx(this, "select"); } },
+        { label: "Sound", sub: isSoundOn() ? "on" : "off", act: () => { setSoundOn(!isSoundOn()); playSfx(this, "select"); } },
+        { label: "Music", sub: isMusicOn() ? "on" : "off", act: () => setMusicOn(this.game, !isMusicOn()) },
         { label: "Close", sfx: "back", act: () => this.close() },
       ],
       info: (i) => [
@@ -272,6 +274,7 @@ export class MenuScene extends Phaser.Scene {
          "Review the tasks people have given you.",
          "Use healing items, and review spare gear.",
          "Turn sound effects on or off.",
+         "Turn music on or off.",
          "Back to the road."][i] ?? "",
       ],
     };
