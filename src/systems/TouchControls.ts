@@ -26,7 +26,7 @@ const STICK_ZONE = 0.5;
 const ACTION_R = 32, MENU_W = 52, MENU_H = 34;
 const BUTTON_SLOP = 10; // buttons also react this close to their edge
 
-const TAP_MS = 300, TAP_MOVE = 8;
+const TAP_MS = 400, TAP_MOVE = 8;
 
 const ARROWS: Record<Direction, { x: number; y: number; label: string }> = {
   up:    { x: 0,  y: -1, label: "▲" },
