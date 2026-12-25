@@ -1,124 +1,175 @@
 import Phaser from "phaser";
+import type { Direction } from "@/types";
 import type { TouchState } from "@/systems/touchInput";
-import { BASE_WIDTH, SAFE_INSET_X, LOGICAL_W, LOGICAL_H } from "@/config";
+import { vibrate } from "@/systems/haptics";
+import { BASE_WIDTH, SAFE_INSET_X, LOGICAL_W, LOGICAL_H, SCREEN_K } from "@/config";
 
 const PANEL_FILL   = 0x08081a;
 const PANEL_ALPHA  = 0.55;
 const STROKE_COLOR = 0x4488ff;
 const LABEL_STYLE  = { fontSize: "13px", color: "#aaccff", fontFamily: "monospace", fontStyle: "bold" };
+const DEPTH = 90; // below DialogueBox (100), above the world
+
+// Sizes in logical px (on a Galaxy S25, 5.5 of them are a millimetre).
+const STICK_R   = 44;
+const LEASH     = 36;  // the base follows a thumb that goes further than this; shorter turns sooner
+const KNOB_R    = 19;
+const DEAD_ZONE = 7;   // a resting thumb doesn't walk
+const RUN_AT    = 29, WALK_AT = 23; // the gap keeps a thumb near the line from flickering between the two
+/** The other axis must be this much stronger to turn, so a thumb near a diagonal doesn't flicker. */
+const TURN_BIAS = 1.1;
+/** Beyond this share of the main axis, the other axis counts as "also this way" (about 20 degrees). */
+const SIDE_SHARE = 0.36;
+/** The stick appears under any touch left of this share of the screen. */
+const STICK_ZONE = 0.5;
+
+const ACTION_R = 32, MENU_W = 52, MENU_H = 34;
+const BUTTON_SLOP = 10; // buttons also react this close to their edge
+
+const TAP_MS = 300, TAP_MOVE = 8;
+
+const ARROWS: Record<Direction, { x: number; y: number; label: string }> = {
+  up:    { x: 0,  y: -1, label: "▲" },
+  down:  { x: 0,  y: 1,  label: "▼" },
+  left:  { x: -1, y: 0,  label: "◀" },
+  right: { x: 1,  y: 0,  label: "▶" },
+};
 
 /**
- * On-screen d-pad + action button overlay, drawn fixed to the camera.
+ * On-screen stick + action and menu buttons, drawn fixed to the camera. The stick has no fixed
+ * place: it appears wherever the left thumb lands and follows it, so there is nothing to miss.
  * Writes into the shared TouchState (touchInput.ts) rather than calling
  * into WorldScene directly - WorldScene reads that state in its own
  * update() loop alongside the keyboard, exactly like an extra input
  * device. Keeps this module ignorant of world/battle game logic.
  */
 export class TouchControls {
-  private readonly buttons: Phaser.GameObjects.Rectangle[] = [];
-  private readonly buttonDirs: (keyof Pick<TouchState, "up" | "down" | "left" | "right">)[] = [];
-  private readonly scene: Phaser.Scene;
   private readonly state: TouchState;
   private visible = true;
-  private readonly actionButton: Phaser.GameObjects.Arc;
-  private readonly menuButton: Phaser.GameObjects.Rectangle;
-  private readonly labels: Phaser.GameObjects.Text[] = [];
+
+  private readonly home: { x: number; y: number };
+  private readonly stick: Phaser.GameObjects.Container;
+  private readonly knob: Phaser.GameObjects.Arc;
+  private readonly arrows = {} as Record<Direction, Phaser.GameObjects.Text>;
+  private readonly action: { x: number; y: number };
+  private readonly menu: { x: number; y: number };
+  private readonly buttonParts: (Phaser.GameObjects.Shape | Phaser.GameObjects.Text)[];
+
+  private thumb: Phaser.Input.Pointer | null = null; // the pointer holding the stick
+  private axis: "x" | "y" = "x";
+  /** Pointers that came down on the world rather than on a button, and so may turn out to be taps. */
+  private readonly touches = new Set<number>();
 
   constructor(scene: Phaser.Scene, state: TouchState) {
-    this.scene = scene;
     this.state = state;
-    const W = LOGICAL_W;
-    const H = LOGICAL_H;
-    const depth = 90; // below DialogueBox (100), above the world
-
     // On wide screens (phones) keep the controls clear of the camera cutout / rounded corners.
-    const edge = W > BASE_WIDTH ? SAFE_INSET_X : 10;
-    const btn = 28;
-    const cx = edge + btn * 1.5 + 2; // d-pad center x (left button starts at the edge inset)
-    const cy = H - 12 - btn * 1.5 - 2; // d-pad center y (keeps the bottom button 12px above the screen edge)
+    const edge = LOGICAL_W > BASE_WIDTH ? SAFE_INSET_X : 10;
 
-    const dirSpecs: { dir: keyof Pick<TouchState, "up" | "down" | "left" | "right">; x: number; y: number; label: string }[] = [
-      { dir: "up",    x: cx,          y: cy - btn - 2, label: "▲" },
-      { dir: "down",  x: cx,          y: cy + btn + 2, label: "▼" },
-      { dir: "left",  x: cx - btn - 2, y: cy,           label: "◀" },
-      { dir: "right", x: cx + btn + 2, y: cy,           label: "▶" },
+    this.home = { x: edge + STICK_R + 6, y: LOGICAL_H - 14 - STICK_R };
+    this.knob = scene.add.circle(0, 0, KNOB_R, STROKE_COLOR, 0.45).setStrokeStyle(2, 0xaaccff, 0.9);
+    const parts: Phaser.GameObjects.GameObject[] = [
+      scene.add.circle(0, 0, STICK_R, PANEL_FILL, PANEL_ALPHA).setStrokeStyle(2, STROKE_COLOR, 1),
     ];
-
-    for (const spec of dirSpecs) {
-      const rect = scene.add.rectangle(spec.x, spec.y, btn, btn, PANEL_FILL, PANEL_ALPHA)
-        .setStrokeStyle(2, STROKE_COLOR, 1)
-        .setScrollFactor(0)
-        .setDepth(depth);
-      // Held directions are polled from the live pointers every frame (poll()), not tracked from
-      // down/up events: a release that happens while the controls are hidden (battle or dialogue
-      // starting under the thumb) never produced an "up", which left a direction stuck on.
-      this.buttons.push(rect);
-      this.buttonDirs.push(spec.dir);
-
-      const label = scene.add.text(spec.x, spec.y, spec.label, LABEL_STYLE)
-        .setOrigin(0.5)
-        .setScrollFactor(0)
-        .setDepth(depth);
-      this.labels.push(label);
+    for (const dir of Object.keys(ARROWS) as Direction[]) {
+      const a = ARROWS[dir];
+      this.arrows[dir] = scene.add.text(a.x * (STICK_R - 10), a.y * (STICK_R - 10), a.label, LABEL_STYLE).setOrigin(0.5);
+      parts.push(this.arrows[dir]);
     }
+    this.stick = scene.add.container(this.home.x, this.home.y, [...parts, this.knob]).setDepth(DEPTH);
 
-    const ar = 28; // action button radius
-    const ax = W - edge - ar;
-    const ay = H - 10 - ar;
-    this.actionButton = scene.add.circle(ax, ay, ar, PANEL_FILL, PANEL_ALPHA)
-      .setStrokeStyle(2, STROKE_COLOR, 1)
-      .setScrollFactor(0)
-      .setDepth(depth)
-      .setInteractive({ useHandCursor: false });
-    this.actionButton.on("pointerdown", () => { state.actionPressed = true; });
+    this.action = { x: LOGICAL_W - edge - ACTION_R, y: LOGICAL_H - 14 - ACTION_R };
+    this.menu = { x: LOGICAL_W - edge - MENU_W / 2, y: 10 + MENU_H / 2 };
+    this.buttonParts = [
+      scene.add.circle(this.action.x, this.action.y, ACTION_R, PANEL_FILL, PANEL_ALPHA).setStrokeStyle(2, STROKE_COLOR, 1),
+      scene.add.text(this.action.x, this.action.y, "A", LABEL_STYLE).setOrigin(0.5),
+      scene.add.rectangle(this.menu.x, this.menu.y, MENU_W, MENU_H, PANEL_FILL, PANEL_ALPHA).setStrokeStyle(2, STROKE_COLOR, 1),
+      scene.add.text(this.menu.x, this.menu.y, "MENU", { ...LABEL_STYLE, fontSize: "9px" }).setOrigin(0.5),
+    ];
+    for (const o of this.buttonParts) o.setDepth(DEPTH);
 
-    const actionLabel = scene.add.text(ax, ay, "A", LABEL_STYLE)
-      .setOrigin(0.5)
-      .setScrollFactor(0)
-      .setDepth(depth);
-    this.labels.push(actionLabel);
-
-    // Menu button (top-right): opens the pause menu (equipment, pack).
-    this.menuButton = scene.add.rectangle(W - edge - 22, 10 + 16, 44, 32, PANEL_FILL, PANEL_ALPHA)
-      .setStrokeStyle(2, STROKE_COLOR, 1)
-      .setScrollFactor(0)
-      .setDepth(depth)
-      .setInteractive({ useHandCursor: false });
-    this.menuButton.on("pointerdown", () => { state.menuPressed = true; });
-    this.labels.push(
-      scene.add.text(W - edge - 22, 10 + 16, "MENU", { ...LABEL_STYLE, fontSize: "9px" })
-        .setOrigin(0.5).setScrollFactor(0).setDepth(depth),
-    );
+    this.release();
+    scene.input.on("pointerdown", this.onDown, this);
+    scene.input.on("pointerup", this.onUp, this);
   }
 
-  /**
-   * Call every frame: sets up/down/left/right from whichever pointers are currently down over a
-   * d-pad button (stateless, so it cannot get stuck), and clears them while the controls are hidden.
-   */
-  poll(): void {
-    const dirs = { up: false, down: false, left: false, right: false };
-    if (this.visible) {
-      const cam = this.scene.cameras.main;
-      for (const p of this.scene.input.manager.pointers) {
-        if (!p.isDown) continue;
-        const pt = cam.getWorldPoint(p.x, p.y);
-        this.buttons.forEach((b, i) => {
-          const r = b.getBounds();
-          if (pt.x >= r.x - 3 && pt.x <= r.right + 3 && pt.y >= r.y - 3 && pt.y <= r.bottom + 3) dirs[this.buttonDirs[i]] = true;
-        });
-      }
+  private onDown(p: Phaser.Input.Pointer): void {
+    if (!this.visible) return;
+    const x = p.x / SCREEN_K, y = p.y / SCREEN_K;
+    if (Math.hypot(x - this.action.x, y - this.action.y) <= ACTION_R + BUTTON_SLOP) {
+      this.state.actionPressed = true;
+      vibrate();
+      return;
     }
-    this.state.up = dirs.up; this.state.down = dirs.down; this.state.left = dirs.left; this.state.right = dirs.right;
+    if (Math.abs(x - this.menu.x) <= MENU_W / 2 + BUTTON_SLOP && Math.abs(y - this.menu.y) <= MENU_H / 2 + BUTTON_SLOP) {
+      this.state.menuPressed = true;
+      vibrate();
+      return;
+    }
+    this.touches.add(p.id);
+    if (!this.thumb && x < LOGICAL_W * STICK_ZONE) {
+      this.thumb = p;
+      this.stick.setPosition(x, y).setAlpha(1);
+    }
+  }
+
+  private onUp(p: Phaser.Input.Pointer): void {
+    if (p === this.thumb) this.release();
+    if (!this.touches.delete(p.id) || p.upTime - p.downTime > TAP_MS) return;
+    if (Math.hypot(p.x - p.downX, p.y - p.downY) <= TAP_MOVE * SCREEN_K) this.state.tap = { x: p.x, y: p.y };
+  }
+
+  /** Lets go of the stick, which returns to its resting place. */
+  private release(): void {
+    this.thumb = null;
+    this.state.dirs = [];
+    this.state.run = false;
+    this.stick.setPosition(this.home.x, this.home.y).setAlpha(0.6);
+    this.knob.setPosition(0, 0);
+    this.lightArrows();
+  }
+
+  /** Call every frame: reads the stick from where the thumb is now. */
+  poll(): void {
+    const p = this.thumb;
+    if (!p) return;
+    if (!p.isDown) { this.release(); return; } // the "up" can get lost, e.g. in an app switch
+
+    const x = p.x / SCREEN_K, y = p.y / SCREEN_K;
+    let dx = x - this.stick.x, dy = y - this.stick.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > LEASH) { // drag the base along, so turning back never needs a long way through the middle
+      dx *= LEASH / dist;
+      dy *= LEASH / dist;
+      this.stick.setPosition(x - dx, y - dy);
+    }
+    this.knob.setPosition(dx, dy);
+
+    const ax = Math.abs(dx), ay = Math.abs(dy);
+    if (dist < DEAD_ZONE) {
+      this.state.dirs = [];
+      this.state.run = false;
+    } else {
+      if (!this.state.dirs.length) this.axis = ax >= ay ? "x" : "y";
+      else if (this.axis === "x" ? ay > ax * TURN_BIAS : ax > ay * TURN_BIAS) this.axis = this.axis === "x" ? "y" : "x";
+      const across: Direction = dx < 0 ? "left" : "right", along: Direction = dy < 0 ? "up" : "down";
+      this.state.dirs = this.axis === "x"
+        ? (ay > ax * SIDE_SHARE ? [across, along] : [across])
+        : (ax > ay * SIDE_SHARE ? [along, across] : [along]);
+      this.state.run = dist >= (this.state.run ? WALK_AT : RUN_AT);
+    }
+    this.lightArrows();
+  }
+
+  private lightArrows(): void {
+    for (const dir of Object.keys(this.arrows) as Direction[]) this.arrows[dir].setAlpha(this.state.dirs[0] === dir ? 1 : 0.45);
   }
 
   setVisible(visible: boolean): void {
     this.visible = visible;
-    if (!visible) { this.state.up = this.state.down = this.state.left = this.state.right = false; }
-    for (const b of this.buttons) b.setVisible(visible);
-    this.menuButton.setVisible(visible);
-    if (visible) this.menuButton.setInteractive({ useHandCursor: false }); else this.menuButton.disableInteractive();
-    this.actionButton.setVisible(visible);
-    if (visible) this.actionButton.setInteractive({ useHandCursor: false }); else this.actionButton.disableInteractive();
-    for (const l of this.labels) l.setVisible(visible);
+    // A thumb still down when the controls go away (a fight or conversation starting) must press
+    // again afterwards, so no direction is ever left stuck on.
+    if (!visible) { this.release(); this.touches.clear(); this.state.tap = null; }
+    this.stick.setVisible(visible);
+    for (const o of this.buttonParts) o.setVisible(visible);
   }
 }

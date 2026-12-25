@@ -24,7 +24,7 @@ export class UIScene extends Phaser.Scene {
     this.game.events.on("dialogue:show", (payload: { pages: string[]; speaker?: string }) => {
       this.dialogueBox.show(payload.pages, payload.speaker);
       this.openCooldown = 3;
-      this.touchControls.setVisible(false); // d-pad/action overlap the dialogue box
+      this.touchControls.setVisible(false); // stick/action overlap the dialogue box
     }, this);
     this.game.events.on("dialogue:done", () => {
       this.touchControls.setVisible(true);
@@ -32,7 +32,7 @@ export class UIScene extends Phaser.Scene {
 
     // Tap-anywhere-to-advance for touch: mirrors the Z-key advance below.
     // Reached only while the dialogue box is visible, by which point the
-    // d-pad/action overlay is hidden+non-interactive, so there's no
+    // stick/action overlay is hidden and ignores touches, so there's no
     // competing touch target underneath.
     this.input.on("pointerdown", () => {
       if (this.openCooldown > 0) return;

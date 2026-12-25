@@ -20,7 +20,7 @@ const config: Phaser.Types.Core.GameConfig = {
   width: CANVAS_W,   // device pixels; scenes zoom their cameras by SCREEN_K (see config.ts)
   height: CANVAS_H,
   pixelArt: true,
-  input: { activePointers: 3 }, // d-pad + A (+ spare) can be held at once on touch screens
+  input: { activePointers: 3 }, // stick + A (+ spare) can be held at once on touch screens
   scale: {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,

@@ -13,8 +13,9 @@ npm run dev        # http://localhost:3000
 npm run build      # type-check + production bundle in dist/
 ```
 
-Keys: arrows/WASD move, **Z** interact/confirm, **X** (or M/Esc) menu/back. On touch screens
-use the on-screen d-pad, A and MENU buttons.
+Keys: arrows/WASD move, **Shift** run, **Z** interact/confirm, **X** (or M/Esc) menu/back. On touch screens
+put your left thumb anywhere on the left half to walk (push further to run), tap someone next to you
+to talk, or use the A and MENU buttons.
 
 ## Android
 
